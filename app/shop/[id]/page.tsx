@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useMemo,
   useState,
 } from "react";
 
@@ -30,6 +31,12 @@ type Product = {
    */
   is_sold_out: boolean;
 
+  /*
+   * LEGACY STRAP IMAGES
+   *
+   * These are kept so existing strap-based
+   * products continue working.
+   */
   black_image: string | null;
   brown_image: string | null;
 
@@ -42,6 +49,13 @@ type Product = {
   water_resistance: string | null;
   strap_width: string | null;
   strap_material: string | null;
+};
+
+type ProductImage = {
+  id: string;
+  image_url: string;
+  sort_order: number;
+  variant_label: string | null;
 };
 
 export default function ProductPage() {
@@ -57,27 +71,51 @@ export default function ProductPage() {
   const [product, setProduct] =
     useState<Product | null>(null);
 
+  const [productImages, setProductImages] =
+    useState<ProductImage[]>([]);
+
   const [loading, setLoading] =
     useState(true);
 
   const [error, setError] =
     useState("");
 
+  /*
+   * LEGACY STRAP SELECTION
+   *
+   * Used only for older products that
+   * still use black_image / brown_image.
+   */
   const [strap, setStrap] =
     useState<"black" | "brown">(
       "black"
     );
 
+  /*
+   * GENERIC VARIANT SELECTION
+   *
+   * Example:
+   * Black / White / Gold
+   */
+  const [selectedVariant, setSelectedVariant] =
+    useState<string | null>(null);
+
+  const [selectedImageIndex, setSelectedImageIndex] =
+    useState(0);
+
   const [quantity, setQuantity] =
     useState(1);
 
   /*
-   * LOAD PRODUCT
+   * LOAD PRODUCT + GALLERY
    */
 
   useEffect(() => {
     const fetchProduct = async () => {
       if (!productId) return;
+
+      setLoading(true);
+      setError("");
 
       const {
         data,
@@ -89,21 +127,140 @@ export default function ProductPage() {
         .single();
 
       if (error) {
+  const errorMessage = [
+    error.message
+      ? `Message: ${error.message}`
+      : "",
+    error.code
+      ? `Code: ${error.code}`
+      : "",
+    error.details
+      ? `Details: ${error.details}`
+      : "",
+    error.hint
+      ? `Hint: ${error.hint}`
+      : "",
+    `Product ID: ${productId}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  setError(
+    `Unable to load this product.\n\n${errorMessage}`
+  );
+
+  setLoading(false);
+
+  return;
+}
+
+setProduct(data);
+
+      /*
+       * LOAD PRODUCT GALLERY
+       *
+       * variant_label is included so the
+       * customer can select product variants.
+       */
+
+      const {
+        data: galleryData,
+        error: galleryError,
+      } = await supabase
+        .from("product_images")
+        .select(
+          "id, image_url, sort_order, variant_label"
+        )
+        .eq(
+          "product_id",
+          productId
+        )
+        .order(
+          "sort_order",
+          {
+            ascending: true,
+          }
+        );
+
+      if (galleryError) {
         console.error(
-          "Error loading product:",
-          error
+          "Error loading product gallery:",
+          galleryError
         );
-
-        setError(
-          "Unable to load this product."
-        );
-
-        setLoading(false);
-
-        return;
       }
 
-      setProduct(data);
+      /*
+       * Only use gallery records with
+       * valid image URLs.
+       */
+
+      const gallery: ProductImage[] =
+        (galleryData || [])
+          .filter(
+            (image) =>
+              image.image_url &&
+              image.image_url.trim() !== ""
+          )
+          .map(
+            (image) => ({
+              id: image.id,
+              image_url:
+                image.image_url,
+              sort_order:
+                image.sort_order,
+              variant_label:
+                image.variant_label ??
+                null,
+            })
+          );
+
+      setProductImages(
+        gallery
+      );
+
+      /*
+       * Determine available generic
+       * variants.
+       *
+       * Blank labels are ignored.
+       */
+
+      const variants = Array.from(
+        new Set(
+          gallery
+            .map(
+              (image) =>
+                image.variant_label?.trim() ||
+                ""
+            )
+            .filter(Boolean)
+        )
+      );
+
+      /*
+       * Automatically select the first
+       * variant when variants exist.
+       */
+
+      if (
+        variants.length > 0
+      ) {
+        setSelectedVariant(
+          variants[0]
+        );
+      } else {
+        setSelectedVariant(
+          null
+        );
+      }
+
+      /*
+       * Reset gallery selection whenever
+       * a new product is loaded.
+       */
+
+      setSelectedImageIndex(0);
+
       setLoading(false);
     };
 
@@ -171,27 +328,215 @@ export default function ProductPage() {
   }
 
   /*
-   * CURRENT IMAGE
+ * DETERMINE WHETHER GENERIC VARIANTS
+ * EXIST.
+ *
+ * Only non-empty variant labels count.
+ */
+
+const variantLabels = Array.from(
+  new Set(
+    productImages
+      .map(
+        (image) =>
+          image.variant_label?.trim() || ""
+      )
+      .filter(Boolean)
+  )
+);
+
+const hasVariants =
+  variantLabels.length > 0;
+
+  /*
+   * DETERMINE WHETHER THIS PRODUCT
+   * STILL USES LEGACY STRAP OPTIONS.
    */
 
+  const hasBlackStrap =
+    Boolean(product.black_image);
+
+  const hasBrownStrap =
+    Boolean(product.brown_image);
+
+  const hasStrapOptions =
+    hasBlackStrap ||
+    hasBrownStrap;
+
+  /*
+   * GALLERY
+   *
+   * The product_images table is the
+   * primary source.
+   *
+   * If there are generic variants,
+   * only images belonging to the selected
+   * variant are displayed.
+   *
+   * If there are no variants, all images
+   * are displayed.
+   */
+
+  const galleryImages: ProductImage[] =
+  productImages.length > 0
+    ? hasVariants &&
+      selectedVariant
+      ? productImages.filter(
+          (image) =>
+            image.variant_label?.trim() ===
+            selectedVariant
+        )
+      : productImages
+    : (
+        [
+          product.black_image
+            ? {
+                id: "legacy-black",
+                image_url:
+                  product.black_image,
+                sort_order: 0,
+                variant_label:
+                  "Black",
+              }
+            : null,
+
+          product.brown_image
+            ? {
+                id: "legacy-brown",
+                image_url:
+                  product.brown_image,
+                sort_order: 1,
+                variant_label:
+                  "Brown",
+              }
+            : null,
+        ].filter(Boolean) as ProductImage[]
+      );
+
+  /*
+   * Keep selected image index valid.
+   */
+
+  const safeImageIndex =
+    galleryImages.length > 0
+      ? Math.min(
+          selectedImageIndex,
+          galleryImages.length - 1
+        )
+      : 0;
+
   const currentImage =
-    strap === "black"
-      ? product.black_image
-      : product.brown_image;
+    galleryImages[
+      safeImageIndex
+    ]?.image_url ||
+    product.black_image ||
+    product.brown_image ||
+    "";
 
   /*
    * SOLD OUT
-   *
-   * The product is unavailable if:
-   *
-   * 1. Admin manually marked it sold out
-   * OR
-   * 2. Stock is actually zero
    */
 
   const outOfStock =
     product.is_sold_out ||
     product.stock <= 0;
+
+  /*
+   * Change gallery image.
+   */
+
+  const handleImageSelect = (
+    index: number
+  ) => {
+    setSelectedImageIndex(index);
+
+    /*
+     * Legacy strap synchronization.
+     *
+     * This only matters for old products
+     * without generic variants.
+     */
+
+    const selectedImage =
+      galleryImages[index]?.image_url;
+
+    if (
+      !hasVariants &&
+      selectedImage &&
+      product.black_image &&
+      selectedImage ===
+        product.black_image
+    ) {
+      setStrap("black");
+    }
+
+    if (
+      !hasVariants &&
+      selectedImage &&
+      product.brown_image &&
+      selectedImage ===
+        product.brown_image
+    ) {
+      setStrap("brown");
+    }
+  };
+
+  /*
+   * Change generic variant.
+   */
+
+  const handleVariantChange = (
+    variant: string
+  ) => {
+    setSelectedVariant(
+      variant
+    );
+
+    /*
+     * Always start at the first
+     * image of the newly selected
+     * variant.
+     */
+
+    setSelectedImageIndex(0);
+  };
+
+  /*
+   * Change legacy strap.
+   */
+
+  const handleStrapChange = (
+    selectedStrap:
+      | "black"
+      | "brown"
+  ) => {
+    setStrap(
+      selectedStrap
+    );
+
+    const strapImage =
+      selectedStrap ===
+      "black"
+        ? product.black_image
+        : product.brown_image;
+
+    if (!strapImage) return;
+
+    const matchingIndex =
+      galleryImages.findIndex(
+        (image) =>
+          image.image_url ===
+          strapImage
+      );
+
+    if (
+      matchingIndex >= 0
+    ) {
+      setSelectedImageIndex(
+        matchingIndex
+      );
+    }
+  };
 
   /*
    * ADD TO CART
@@ -200,22 +545,46 @@ export default function ProductPage() {
   const handleAddToCart = () => {
     if (outOfStock) return;
 
-    addToCart({
-      id: `${product.id}-${strap}`,
+    /*
+     * Generic variant products
+     * use the selected variant.
+     *
+     * Legacy products continue using
+     * their old strap system.
+     */
 
-      name:
-        `${product.name} (${strap} strap)`,
+    const cartName =
+      hasVariants &&
+      selectedVariant
+        ? `${product.name} (${selectedVariant})`
+        : hasStrapOptions
+        ? `${product.name} (${strap} strap)`
+        : product.name;
+
+    const cartId =
+      hasVariants &&
+      selectedVariant
+        ? `${product.id}-${selectedVariant
+            .toLowerCase()
+            .replace(
+              /\s+/g,
+              "-"
+            )}`
+        : hasStrapOptions
+        ? `${product.id}-${strap}`
+        : product.id;
+
+    addToCart({
+      id: cartId,
+
+      name: cartName,
 
       price:
         `₦${Number(
           product.price
         ).toLocaleString()}`,
 
-      image:
-        currentImage ||
-        product.black_image ||
-        product.brown_image ||
-        "",
+      image: currentImage,
 
       quantity,
     });
@@ -230,22 +599,38 @@ export default function ProductPage() {
   const handleBuyNow = () => {
     if (outOfStock) return;
 
-    addToCart({
-      id: `${product.id}-${strap}`,
+    const cartName =
+      hasVariants &&
+      selectedVariant
+        ? `${product.name} (${selectedVariant})`
+        : hasStrapOptions
+        ? `${product.name} (${strap} strap)`
+        : product.name;
 
-      name:
-        `${product.name} (${strap} strap)`,
+    const cartId =
+      hasVariants &&
+      selectedVariant
+        ? `${product.id}-${selectedVariant
+            .toLowerCase()
+            .replace(
+              /\s+/g,
+              "-"
+            )}`
+        : hasStrapOptions
+        ? `${product.id}-${strap}`
+        : product.id;
+
+    addToCart({
+      id: cartId,
+
+      name: cartName,
 
       price:
         `₦${Number(
           product.price
         ).toLocaleString()}`,
 
-      image:
-        currentImage ||
-        product.black_image ||
-        product.brown_image ||
-        "",
+      image: currentImage,
 
       quantity,
     });
@@ -307,49 +692,96 @@ export default function ProductPage() {
 
         <div className="mx-auto grid max-w-7xl items-start gap-12 md:grid-cols-2 md:gap-20">
 
-          {/* IMAGE */}
+          {/* IMAGE + GALLERY */}
 
-          <div className="self-start overflow-hidden rounded-[32px] border border-neutral-800 bg-black">
+          <div className="self-start">
 
-            <div className="relative aspect-square w-full overflow-hidden rounded-[30px]">
+            {/* MAIN IMAGE */}
 
-              {currentImage ? (
+            <div className="overflow-hidden rounded-[32px] border border-neutral-800 bg-black">
 
-                <img
-                  src={currentImage}
-                  alt={product.name}
-                  className={`h-full w-full object-cover ${
-                    outOfStock
-                      ? "opacity-60"
-                      : ""
-                  }`}
-                />
+              <div className="relative aspect-square w-full overflow-hidden rounded-[30px]">
 
-              ) : (
+                {currentImage ? (
 
-                <div className="flex h-full items-center justify-center">
+                  <img
+                    src={currentImage}
+                    alt={product.name}
+                    className={`h-full w-full object-cover ${
+                      outOfStock
+                        ? "opacity-60"
+                        : ""
+                    }`}
+                  />
 
-                  <p className="text-xs uppercase tracking-[0.2em] text-neutral-700">
-                    No image available
-                  </p>
+                ) : (
 
-                </div>
+                  <div className="flex h-full items-center justify-center">
 
-              )}
+                    <p className="text-xs uppercase tracking-[0.2em] text-neutral-700">
+                      No image available
+                    </p>
 
-              {/* SOLD OUT BADGE */}
+                  </div>
 
-              {outOfStock && (
-                <div className="absolute left-5 top-5 rounded-full border border-white/20 bg-black/80 px-4 py-2 backdrop-blur-md">
+                )}
 
-                  <span className="text-[10px] uppercase tracking-[0.25em] text-white">
-                    Sold Out
-                  </span>
+                {/* SOLD OUT BADGE */}
 
-                </div>
-              )}
+                {outOfStock && (
+                  <div className="absolute left-5 top-5 rounded-full border border-white/20 bg-black/80 px-4 py-2 backdrop-blur-md">
+
+                    <span className="text-[10px] uppercase tracking-[0.25em] text-white">
+                      Sold Out
+                    </span>
+
+                  </div>
+                )}
+
+              </div>
 
             </div>
+
+            {/* THUMBNAILS */}
+
+            {galleryImages.length > 1 && (
+              <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-5">
+
+                {galleryImages.map(
+                  (
+                    image,
+                    index
+                  ) => (
+                    <button
+                      key={image.id}
+                      type="button"
+                      onClick={() =>
+                        handleImageSelect(
+                          index
+                        )
+                      }
+                      className={`relative aspect-square overflow-hidden rounded-2xl border bg-black transition ${
+                        index ===
+                        safeImageIndex
+                          ? "border-white"
+                          : "border-neutral-800 hover:border-neutral-500"
+                      }`}
+                    >
+
+                      <img
+                        src={
+                          image.image_url
+                        }
+                        alt={`${product.name} ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+
+                    </button>
+                  )
+                )}
+
+              </div>
+            )}
 
           </div>
 
@@ -416,61 +848,108 @@ export default function ProductPage() {
 
             </div>
 
-            {/* STRAP OPTIONS */}
+            {/* GENERIC VARIANT OPTIONS */}
 
-            <div className="mt-10">
+            {hasVariants && (
+              <div className="mt-10">
 
-              <p className="mb-4 text-sm uppercase tracking-[0.2em] text-neutral-500">
-                Strap Colour
-              </p>
+                <p className="mb-4 text-sm uppercase tracking-[0.2em] text-neutral-500">
+                  Variant
+                </p>
 
-              <div className="flex gap-4">
+                <div className="flex flex-wrap gap-3">
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStrap("black")
-                  }
-                  disabled={
-                    !product.black_image
-                  }
-                  className={`rounded-full border px-6 py-2 text-sm transition ${
-                    strap === "black"
-                      ? "border-white bg-white text-black"
-                      : "border-neutral-700 text-white hover:border-white"
-                  } ${
-                    !product.black_image
-                      ? "cursor-not-allowed opacity-40"
-                      : ""
-                  }`}
-                >
-                  Black
-                </button>
+                  {variantLabels.map(
+                    (variant) => (
+                      <button
+                        key={variant}
+                        type="button"
+                        onClick={() =>
+                          handleVariantChange(
+                            variant
+                          )
+                        }
+                        className={`rounded-full border px-6 py-2 text-sm transition ${
+                          selectedVariant ===
+                          variant
+                            ? "border-white bg-white text-black"
+                            : "border-neutral-700 text-white hover:border-white"
+                        }`}
+                      >
+                        {variant}
+                      </button>
+                    )
+                  )}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStrap("brown")
-                  }
-                  disabled={
-                    !product.brown_image
-                  }
-                  className={`rounded-full border px-6 py-2 text-sm transition ${
-                    strap === "brown"
-                      ? "border-white bg-white text-black"
-                      : "border-neutral-700 text-white hover:border-white"
-                  } ${
-                    !product.brown_image
-                      ? "cursor-not-allowed opacity-40"
-                      : ""
-                  }`}
-                >
-                  Brown
-                </button>
+                </div>
 
               </div>
+            )}
 
-            </div>
+            {/* LEGACY STRAP OPTIONS */}
+
+            {!hasVariants &&
+              hasStrapOptions && (
+                <div className="mt-10">
+
+                  <p className="mb-4 text-sm uppercase tracking-[0.2em] text-neutral-500">
+                    Strap Colour
+                  </p>
+
+                  <div className="flex gap-4">
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleStrapChange(
+                          "black"
+                        )
+                      }
+                      disabled={
+                        !product.black_image
+                      }
+                      className={`rounded-full border px-6 py-2 text-sm transition ${
+                        strap ===
+                        "black"
+                          ? "border-white bg-white text-black"
+                          : "border-neutral-700 text-white hover:border-white"
+                      } ${
+                        !product.black_image
+                          ? "cursor-not-allowed opacity-40"
+                          : ""
+                      }`}
+                    >
+                      Black
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleStrapChange(
+                          "brown"
+                        )
+                      }
+                      disabled={
+                        !product.brown_image
+                      }
+                      className={`rounded-full border px-6 py-2 text-sm transition ${
+                        strap ===
+                        "brown"
+                          ? "border-white bg-white text-black"
+                          : "border-neutral-700 text-white hover:border-white"
+                      } ${
+                        !product.brown_image
+                          ? "cursor-not-allowed opacity-40"
+                          : ""
+                      }`}
+                    >
+                      Brown
+                    </button>
+
+                  </div>
+
+                </div>
+              )}
 
             {/* QUANTITY */}
 

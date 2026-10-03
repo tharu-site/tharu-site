@@ -23,13 +23,27 @@ type Product = {
    */
   is_sold_out: boolean;
 
+  /*
+   * LEGACY IMAGE FIELDS
+   *
+   * Kept as a fallback for existing products.
+   */
   black_image: string | null;
   brown_image: string | null;
+};
+
+type ProductImage = {
+  product_id: string;
+  image_url: string;
+  sort_order: number;
 };
 
 export default function ShopPage() {
   const [products, setProducts] =
     useState<Product[]>([]);
+
+  const [productImages, setProductImages] =
+    useState<ProductImage[]>([]);
 
   const [loading, setLoading] =
     useState(true);
@@ -39,6 +53,13 @@ export default function ShopPage() {
 
   useEffect(() => {
     const fetchProducts = async () => {
+      setLoading(true);
+      setError("");
+
+      /*
+       * LOAD PRODUCTS
+       */
+
       const {
         data,
         error,
@@ -77,12 +98,90 @@ export default function ShopPage() {
         return;
       }
 
+      /*
+       * LOAD PRODUCT GALLERY
+       *
+       * We load all gallery images at once,
+       * then match them to their products below.
+       */
+
+      const {
+        data: galleryData,
+        error: galleryError,
+      } = await supabase
+        .from("product_images")
+        .select(
+          "product_id, image_url, sort_order"
+        )
+        .order("sort_order", {
+          ascending: true,
+        });
+
+      if (galleryError) {
+        console.error(
+          "Error loading product gallery:",
+          galleryError
+        );
+
+        /*
+         * Gallery failure should NOT break
+         * the entire shop.
+         *
+         * We simply fall back to the
+         * existing product image fields.
+         */
+        setProductImages([]);
+      } else {
+        setProductImages(
+          (galleryData || []).filter(
+            (image) =>
+              image.image_url &&
+              image.image_url.trim() !== ""
+          )
+        );
+      }
+
       setProducts(data || []);
       setLoading(false);
     };
 
     fetchProducts();
   }, []);
+
+  /*
+   * GET SHOP IMAGE
+   *
+   * New products:
+   *   → first product_images record
+   *
+   * Existing products:
+   *   → black_image
+   *   → brown_image
+   */
+
+  const getProductImage = (
+    product: Product
+  ) => {
+    const galleryImage =
+      productImages
+        .filter(
+          (image) =>
+            image.product_id ===
+            product.id
+        )
+        .sort(
+          (a, b) =>
+            a.sort_order -
+            b.sort_order
+        )[0];
+
+    return (
+      galleryImage?.image_url ||
+      product.black_image ||
+      product.brown_image ||
+      ""
+    );
+  };
 
   return (
     <main className="min-h-screen bg-[#0d0d0d] text-white">
@@ -153,9 +252,14 @@ export default function ShopPage() {
                 {products.map(
                   (product) => {
 
+                    /*
+                     * FIRST GALLERY IMAGE
+                     * becomes the shop card image.
+                     */
                     const image =
-                      product.black_image ||
-                      product.brown_image;
+                      getProductImage(
+                        product
+                      );
 
                     /*
                      * PRODUCT IS SOLD OUT IF:
@@ -250,9 +354,7 @@ export default function ShopPage() {
                           <div className="mt-5 flex items-center justify-between border-t border-neutral-900 pt-4">
 
                             <span className="text-[10px] uppercase tracking-[0.25em] text-neutral-600">
-                              {outOfStock
-                                ? "View Product"
-                                : "View Product"}
+                              View Product
                             </span>
 
                             <span className="text-neutral-600 transition group-hover:translate-x-1 group-hover:text-white">

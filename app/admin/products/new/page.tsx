@@ -10,130 +10,238 @@ import Link from "next/link";
 
 import { supabase } from "@/lib/supabase";
 
+type UploadedImage = {
+  id: string;
+  url: string;
+  path: string;
+  name: string;
+  variant_label: string;
+};
+
 export default function NewProductPage() {
   const router = useRouter();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [shortDescription, setShortDescription] = useState("");
-  const [description, setDescription] = useState("");
+  const [shortDescription, setShortDescription] =
+    useState("");
+  const [description, setDescription] =
+    useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
 
-  const [blackImage, setBlackImage] = useState("");
-  const [brownImage, setBrownImage] = useState("");
+  const [images, setImages] =
+    useState<UploadedImage[]>([]);
 
-  const [blackPreview, setBlackPreview] = useState("");
-  const [brownPreview, setBrownPreview] = useState("");
+  const [caseDiameter, setCaseDiameter] =
+    useState("");
+  const [caseHeight, setCaseHeight] =
+    useState("");
+  const [lugToLug, setLugToLug] =
+    useState("");
+  const [crystal, setCrystal] =
+    useState("");
+  const [caseMaterial, setCaseMaterial] =
+    useState("");
+  const [movement, setMovement] =
+    useState("");
+  const [waterResistance, setWaterResistance] =
+    useState("");
+  const [strapWidth, setStrapWidth] =
+    useState("");
+  const [strapMaterial, setStrapMaterial] =
+    useState("");
 
-  const [caseDiameter, setCaseDiameter] = useState("");
-  const [caseHeight, setCaseHeight] = useState("");
-  const [lugToLug, setLugToLug] = useState("");
-  const [crystal, setCrystal] = useState("");
-  const [caseMaterial, setCaseMaterial] = useState("");
-  const [movement, setMovement] = useState("");
-  const [waterResistance, setWaterResistance] = useState("");
-  const [strapWidth, setStrapWidth] = useState("");
-  const [strapMaterial, setStrapMaterial] = useState("");
+  const [uploading, setUploading] =
+    useState(false);
 
-  const [uploadingBlack, setUploadingBlack] = useState(false);
-  const [uploadingBrown, setUploadingBrown] = useState(false);
+  const [loading, setLoading] =
+    useState(false);
 
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] =
+    useState("");
 
   /*
-   * UPLOAD IMAGE
+   * UPLOAD IMAGES
    */
 
-  const uploadImage = async (
-    file: File,
-    type: "black" | "brown"
+  const uploadImages = async (
+    files: FileList | null
   ) => {
-    if (!file.type.startsWith("image/")) {
-      setError("Please select a valid image file.");
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setError("Image must be smaller than 5MB.");
+    if (!files || files.length === 0) {
       return;
     }
 
     setError("");
+    setUploading(true);
 
-    if (type === "black") {
-      setUploadingBlack(true);
-    } else {
-      setUploadingBrown(true);
-    }
+    const uploadedThisBatch: UploadedImage[] =
+      [];
 
     try {
-      const fileExtension =
-        file.name.split(".").pop()?.toLowerCase() || "jpg";
+      for (const file of Array.from(files)) {
+        if (!file.type.startsWith("image/")) {
+          setError(
+            `"${file.name}" is not a valid image file.`
+          );
 
-      const fileName =
-        `${crypto.randomUUID()}.${fileExtension}`;
+          continue;
+        }
 
-      const filePath =
-        `products/${fileName}`;
+        if (file.size > 5 * 1024 * 1024) {
+          setError(
+            `"${file.name}" is larger than 5MB.`
+          );
 
-      const {
-        error: uploadError,
-      } = await supabase.storage
-        .from("product-images")
-        .upload(filePath, file, {
-          cacheControl: "3600",
-          upsert: false,
+          continue;
+        }
+
+        const fileExtension =
+          file.name
+            .split(".")
+            .pop()
+            ?.toLowerCase() || "jpg";
+
+        const fileName =
+          `${crypto.randomUUID()}.${fileExtension}`;
+
+        const filePath =
+          `products/${fileName}`;
+
+        const {
+          error: uploadError,
+        } = await supabase.storage
+          .from("product-images")
+          .upload(
+            filePath,
+            file,
+            {
+              cacheControl: "3600",
+              upsert: false,
+            }
+          );
+
+        if (uploadError) {
+          console.error(
+            "Image upload error:",
+            uploadError
+          );
+
+          setError(
+            `Unable to upload "${file.name}".`
+          );
+
+          continue;
+        }
+
+        const {
+          data: publicUrlData,
+        } = supabase.storage
+          .from("product-images")
+          .getPublicUrl(
+            filePath
+          );
+
+        const publicUrl =
+          publicUrlData.publicUrl;
+
+        uploadedThisBatch.push({
+          id: crypto.randomUUID(),
+          url: publicUrl,
+          path: filePath,
+          name: file.name,
+
+          // Optional variant label.
+          variant_label: "",
         });
-
-      if (uploadError) {
-        console.error(
-          "Image upload error:",
-          uploadError
-        );
-
-        setError(
-          "Unable to upload image. Please try again."
-        );
-
-        return;
       }
 
-      const {
-        data: publicUrlData,
-      } = supabase.storage
-        .from("product-images")
-        .getPublicUrl(filePath);
-
-      const publicUrl =
-        publicUrlData.publicUrl;
-
-      if (type === "black") {
-        setBlackImage(publicUrl);
-        setBlackPreview(publicUrl);
-      } else {
-        setBrownImage(publicUrl);
-        setBrownPreview(publicUrl);
+      if (uploadedThisBatch.length > 0) {
+        setImages(
+          (previous) => [
+            ...previous,
+            ...uploadedThisBatch,
+          ]
+        );
       }
 
-    } catch (error) {
+    } catch (uploadError) {
       console.error(
         "Unexpected image upload error:",
-        error
+        uploadError
       );
 
       setError(
-        "Something went wrong while uploading the image."
+        "Something went wrong while uploading the images."
       );
 
     } finally {
-      if (type === "black") {
-        setUploadingBlack(false);
-      } else {
-        setUploadingBrown(false);
-      }
+      setUploading(false);
     }
+  };
+
+  /*
+   * UPDATE IMAGE VARIANT LABEL
+   */
+
+  const updateVariantLabel = (
+    imageId: string,
+    value: string
+  ) => {
+    setImages(
+      (previous) =>
+        previous.map((image) =>
+          image.id === imageId
+            ? {
+                ...image,
+                variant_label: value,
+              }
+            : image
+        )
+    );
+  };
+
+  /*
+   * REMOVE IMAGE FROM THE CURRENT GALLERY
+   */
+
+  const removeImage = async (
+    image: UploadedImage
+  ) => {
+    setError("");
+
+    /*
+     * Delete the uploaded file from
+     * Supabase Storage immediately.
+     */
+    const {
+      error: deleteError,
+    } = await supabase.storage
+      .from("product-images")
+      .remove([
+        image.path,
+      ]);
+
+    if (deleteError) {
+      console.error(
+        "Image deletion error:",
+        deleteError
+      );
+
+      setError(
+        "Unable to remove this image. Please try again."
+      );
+
+      return;
+    }
+
+    setImages(
+      (previous) =>
+        previous.filter(
+          (item) =>
+            item.id !== image.id
+        )
+    );
   };
 
   /*
@@ -147,17 +255,11 @@ export default function NewProductPage() {
 
     setError("");
 
-    if (!blackImage) {
+    if (images.length === 0) {
       setError(
-        "Please upload the black strap product image."
+        "Please upload at least one product image."
       );
-      return;
-    }
 
-    if (!brownImage) {
-      setError(
-        "Please upload the brown strap product image."
-      );
       return;
     }
 
@@ -165,6 +267,7 @@ export default function NewProductPage() {
       setError(
         "Please enter a product name."
       );
+
       return;
     }
 
@@ -172,6 +275,7 @@ export default function NewProductPage() {
       setError(
         "Please enter a product slug."
       );
+
       return;
     }
 
@@ -179,6 +283,7 @@ export default function NewProductPage() {
       setError(
         "Please enter a valid price."
       );
+
       return;
     }
 
@@ -186,12 +291,26 @@ export default function NewProductPage() {
       setError(
         "Please enter valid stock."
       );
+
       return;
     }
 
     setLoading(true);
 
+    /*
+     * CREATE PRODUCT
+     *
+     * New products use the generic
+     * product_images gallery.
+     *
+     * We intentionally leave the old
+     * black_image and brown_image fields
+     * empty so generic gallery images are
+     * NOT interpreted as strap options.
+     */
+
     const {
+      data: createdProduct,
       error: insertError,
     } = await supabase
       .from("products")
@@ -205,8 +324,14 @@ export default function NewProductPage() {
         price: Number(price),
         stock: Number(stock),
 
-        black_image: blackImage,
-        brown_image: brownImage,
+        /*
+         * These are intentionally NULL.
+         *
+         * The new gallery/variant system
+         * uses product_images.variant_label.
+         */
+        black_image: null,
+        brown_image: null,
 
         case_diameter:
           caseDiameter.trim() || null,
@@ -234,24 +359,116 @@ export default function NewProductPage() {
 
         strap_material:
           strapMaterial.trim() || null,
-      });
+      })
+      .select("id")
+      .single();
 
-    if (insertError) {
+    if (insertError || !createdProduct) {
       console.error(
         "Create product error:",
         insertError
       );
 
+      /*
+       * Clean up images that were uploaded
+       * for this product.
+       */
+      await supabase.storage
+        .from("product-images")
+        .remove(
+          images.map(
+            (image) => image.path
+          )
+        );
+
       setError(
-        insertError.message ||
+        insertError?.message ||
           "Unable to create product."
       );
 
       setLoading(false);
+
       return;
     }
 
-    router.push("/admin/products");
+    /*
+     * INSERT ALL GALLERY IMAGES
+     *
+     * Each image gets its own optional
+     * variant_label.
+     */
+
+    const galleryRows =
+      images.map(
+        (image, index) => ({
+          product_id:
+            createdProduct.id,
+
+          image_url:
+            image.url,
+
+          sort_order:
+            index,
+
+          variant_label:
+            image.variant_label.trim() ||
+            null,
+        })
+      );
+
+    const {
+      error: galleryError,
+    } = await supabase
+      .from("product_images")
+      .insert(galleryRows);
+
+    if (galleryError) {
+      console.error(
+        "Product gallery error:",
+        galleryError
+      );
+
+      /*
+       * Try to remove the product because
+       * its gallery could not be created.
+       */
+      await supabase
+        .from("products")
+        .delete()
+        .eq(
+          "id",
+          createdProduct.id
+        );
+
+      /*
+       * Clean up uploaded storage files.
+       */
+      await supabase.storage
+        .from("product-images")
+        .remove(
+          images.map(
+            (image) => image.path
+          )
+        );
+
+      setError(
+        galleryError.message ||
+          "Product was created but its images could not be saved."
+      );
+
+      setLoading(false);
+
+      return;
+    }
+
+    /*
+     * SUCCESS
+     */
+
+    router.push(
+      "/admin/products"
+    );
+
     router.refresh();
   };
 
@@ -424,190 +641,231 @@ export default function NewProductPage() {
 
         </section>
 
-        {/* IMAGES */}
+        {/* PRODUCT IMAGES */}
 
         <section className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-6 md:p-8">
 
-          <h2 className="text-xl font-light">
-            Product Images
-          </h2>
-
-          <p className="mt-2 text-sm text-neutral-500">
-            Upload the product images directly from your device.
-            Maximum file size: 5MB.
-          </p>
-
-          <div className="mt-8 grid gap-6 md:grid-cols-2">
-
-            {/* BLACK IMAGE */}
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
 
             <div>
 
-              <label className="mb-3 block text-xs uppercase tracking-[0.2em] text-neutral-500">
-                Black Strap Image
-              </label>
+              <h2 className="text-xl font-light">
+                Product Images
+              </h2>
 
-              <label className="block cursor-pointer">
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-neutral-500">
+                Add as many product pictures as you
+                need. Each image can optionally be
+                assigned a variant label.
+              </p>
 
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploadingBlack}
-                  onChange={(event) => {
-
-                    const file =
-                      event.target.files?.[0];
-
-                    if (!file) return;
-
-                    uploadImage(
-                      file,
-                      "black"
-                    );
-
-                  }}
-                />
-
-                <div className="overflow-hidden rounded-[24px] border border-dashed border-neutral-800 bg-black transition hover:border-neutral-500">
-
-                  {blackPreview ? (
-
-                    <div className="relative">
-
-                      <div className="relative h-72">
-
-                        <img
-                          src={blackPreview}
-                          alt="Black strap preview"
-                          className="h-full w-full object-contain"
-                        />
-
-                      </div>
-
-                      <div className="border-t border-neutral-800 px-5 py-4 text-center">
-
-                        <p className="text-xs uppercase tracking-[0.2em] text-neutral-500">
-                          Click to replace image
-                        </p>
-
-                      </div>
-
-                    </div>
-
-                  ) : (
-
-                    <div className="flex h-72 items-center justify-center">
-
-                      <div className="text-center">
-
-                        <p className="text-sm text-neutral-400">
-                          {uploadingBlack
-                            ? "Uploading..."
-                            : "Choose Black Strap Image"}
-                        </p>
-
-                        <p className="mt-2 text-xs text-neutral-700">
-                          PNG, JPG, WEBP
-                        </p>
-
-                      </div>
-
-                    </div>
-
-                  )}
-
-                </div>
-
-              </label>
+              <p className="mt-2 text-xs uppercase tracking-[0.15em] text-neutral-700">
+                Maximum 5MB per image
+              </p>
 
             </div>
 
-            {/* BROWN IMAGE */}
+            {/* ADD IMAGES BUTTON */}
 
-            <div>
+            <label className="inline-flex cursor-pointer items-center justify-center rounded-full border border-neutral-700 px-6 py-3 text-xs uppercase tracking-[0.2em] transition hover:border-white">
 
-              <label className="mb-3 block text-xs uppercase tracking-[0.2em] text-neutral-500">
-                Brown Strap Image
-              </label>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                disabled={
+                  uploading ||
+                  loading
+                }
+                onChange={(event) => {
 
-              <label className="block cursor-pointer">
+                  const files =
+                    event.target.files;
 
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploadingBrown}
-                  onChange={(event) => {
+                  uploadImages(files);
 
-                    const file =
-                      event.target.files?.[0];
+                  /*
+                   * Allows selecting the same
+                   * file again later.
+                   */
+                  event.currentTarget.value =
+                    "";
 
-                    if (!file) return;
+                }}
+              />
 
-                    uploadImage(
-                      file,
-                      "brown"
-                    );
+              {uploading
+                ? "Uploading..."
+                : "+ Add Images"}
 
-                  }}
-                />
-
-                <div className="overflow-hidden rounded-[24px] border border-dashed border-neutral-800 bg-black transition hover:border-neutral-500">
-
-                  {brownPreview ? (
-
-                    <div className="relative">
-
-                      <div className="relative h-72">
-
-                        <img
-                          src={brownPreview}
-                          alt="Brown strap preview"
-                          className="h-full w-full object-contain"
-                        />
-
-                      </div>
-
-                      <div className="border-t border-neutral-800 px-5 py-4 text-center">
-
-                        <p className="text-xs uppercase tracking-[0.2em] text-neutral-500">
-                          Click to replace image
-                        </p>
-
-                      </div>
-
-                    </div>
-
-                  ) : (
-
-                    <div className="flex h-72 items-center justify-center">
-
-                      <div className="text-center">
-
-                        <p className="text-sm text-neutral-400">
-                          {uploadingBrown
-                            ? "Uploading..."
-                            : "Choose Brown Strap Image"}
-                        </p>
-
-                        <p className="mt-2 text-xs text-neutral-700">
-                          PNG, JPG, WEBP
-                        </p>
-
-                      </div>
-
-                    </div>
-
-                  )}
-
-                </div>
-
-              </label>
-
-            </div>
+            </label>
 
           </div>
+
+          {/* IMAGE GALLERY */}
+
+          {images.length > 0 && (
+            <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+
+              {images.map(
+                (image, index) => (
+
+                  <div
+                    key={image.id}
+                    className="overflow-hidden rounded-[22px] border border-neutral-800 bg-black"
+                  >
+
+                    <div className="relative aspect-square">
+
+                      <img
+                        src={image.url}
+                        alt={
+                          image.name ||
+                          `Product image ${index + 1}`
+                        }
+                        className="h-full w-full object-cover"
+                      />
+
+                      {/* IMAGE NUMBER */}
+
+                      <div className="absolute left-3 top-3 rounded-full border border-white/10 bg-black/75 px-3 py-1 text-[10px] uppercase tracking-[0.15em] text-white backdrop-blur">
+                        {index + 1}
+                      </div>
+
+                      {/* REMOVE BUTTON */}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          removeImage(
+                            image
+                          )
+                        }
+                        disabled={
+                          uploading ||
+                          loading
+                        }
+                        className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/80 text-sm text-white backdrop-blur transition hover:border-white hover:bg-white hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
+                        aria-label={`Remove ${image.name}`}
+                      >
+                        ×
+                      </button>
+
+                    </div>
+
+                    <div className="border-t border-neutral-800 p-4">
+
+                      <p className="mb-3 truncate text-xs text-neutral-500">
+                        {image.name}
+                      </p>
+
+                      {/* VARIANT LABEL */}
+
+                      <label className="mb-2 block text-[10px] uppercase tracking-[0.18em] text-neutral-600">
+                        Variant / Label
+                      </label>
+
+                      <input
+                        value={
+                          image.variant_label
+                        }
+                        onChange={(e) =>
+                          updateVariantLabel(
+                            image.id,
+                            e.target.value
+                          )
+                        }
+                        placeholder="e.g. Black, White, Gold"
+                        disabled={
+                          uploading ||
+                          loading
+                        }
+                        className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-950 px-4 text-xs text-white outline-none transition placeholder:text-neutral-700 focus:border-white disabled:opacity-50"
+                      />
+
+                      <p className="mt-2 text-[10px] leading-relaxed text-neutral-700">
+                        Leave empty if this image
+                        is not associated with a
+                        specific variant.
+                      </p>
+
+                    </div>
+
+                  </div>
+
+                )
+              )}
+
+            </div>
+          )}
+
+          {/* EMPTY IMAGE STATE */}
+
+          {images.length === 0 && !uploading && (
+            <label className="mt-8 block cursor-pointer">
+
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                disabled={loading}
+                onChange={(event) => {
+
+                  const files =
+                    event.target.files;
+
+                  uploadImages(files);
+
+                  event.currentTarget.value =
+                    "";
+
+                }}
+              />
+
+              <div className="flex min-h-72 items-center justify-center rounded-[24px] border border-dashed border-neutral-800 bg-black px-6 transition hover:border-neutral-500">
+
+                <div className="text-center">
+
+                  <p className="text-sm text-neutral-400">
+                    Click to choose product images
+                  </p>
+
+                  <p className="mt-3 text-xs text-neutral-700">
+                    You can select multiple images at once
+                  </p>
+
+                  <p className="mt-1 text-xs text-neutral-700">
+                    PNG, JPG, WEBP • Maximum 5MB each
+                  </p>
+
+                </div>
+
+              </div>
+
+            </label>
+          )}
+
+          {/* IMAGE COUNT */}
+
+          {images.length > 0 && (
+            <div className="mt-5 flex items-center justify-between border-t border-neutral-900 pt-5">
+
+              <p className="text-xs uppercase tracking-[0.15em] text-neutral-600">
+                {images.length}{" "}
+                {images.length === 1
+                  ? "image"
+                  : "images"}{" "}
+                added
+              </p>
+
+              <p className="text-xs text-neutral-700">
+                The first image will be the primary image.
+              </p>
+
+            </div>
+          )}
 
         </section>
 
@@ -730,8 +988,8 @@ export default function NewProductPage() {
             type="submit"
             disabled={
               loading ||
-              uploadingBlack ||
-              uploadingBrown
+              uploading ||
+              images.length === 0
             }
             className="rounded-full bg-white px-7 py-4 text-xs font-medium uppercase tracking-[0.2em] text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
           >

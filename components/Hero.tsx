@@ -13,13 +13,21 @@ type FeaturedProduct = {
   id: string;
   name: string;
   slug: string;
-  black_image: string | null;
-  brown_image: string | null;
+};
+
+type ProductImage = {
+  id: string;
+  product_id: string;
+  image_url: string;
+  sort_order: number;
 };
 
 export default function Hero() {
   const [products, setProducts] =
     useState<FeaturedProduct[]>([]);
+
+  const [productImages, setProductImages] =
+    useState<ProductImage[]>([]);
 
   const [loadingProducts, setLoadingProducts] =
     useState(true);
@@ -27,40 +35,39 @@ export default function Hero() {
   /*
    * LOAD FEATURED PRODUCTS
    *
-   * We find the products using their slugs,
-   * then use their real Supabase UUIDs for
-   * the product page links.
+   * Featured products are now controlled
+   * entirely from the Admin Products page.
+   *
+   * Maximum of 2 products are loaded.
    */
 
   useEffect(() => {
     const loadFeaturedProducts =
       async () => {
+        setLoadingProducts(true);
+
+        /*
+         * Load the products marked as Featured.
+         */
+
         const {
-          data,
-          error,
+          data: productData,
+          error: productError,
         } = await supabase
           .from("products")
           .select(
-            `
-              id,
-              name,
-              slug,
-              black_image,
-              brown_image
-            `
+            "id, name, slug"
           )
-          .in(
-            "slug",
-            [
-              "originis-noctis",
-              "originis-alba",
-            ]
-          );
+          .eq(
+            "featured",
+            true
+          )
+          .limit(2);
 
-        if (error) {
+        if (productError) {
           console.error(
             "Error loading featured products:",
-            error
+            productError
           );
 
           setLoadingProducts(false);
@@ -69,34 +76,77 @@ export default function Hero() {
         }
 
         /*
-         * Keep the featured products in the
-         * desired homepage order:
-         *
-         * 1. Originis Noctis
-         * 2. Originis Alba
+         * If there are no featured products,
+         * simply show an empty featured section.
          */
 
-        const orderedProducts =
-          [
-            "originis-noctis",
-            "originis-alba",
-          ]
-            .map(
-              (slug) =>
-                data?.find(
-                  (product) =>
-                    product.slug === slug
-                )
-            )
-            .filter(
-              (
-                product
-              ): product is FeaturedProduct =>
-                Boolean(product)
-            );
+        if (
+          !productData ||
+          productData.length === 0
+        ) {
+          setProducts([]);
+          setProductImages([]);
+          setLoadingProducts(false);
+
+          return;
+        }
+
+        /*
+         * Keep the database order.
+         *
+         * Since there are only two featured
+         * products, no additional ordering
+         * system is necessary.
+         */
 
         setProducts(
-          orderedProducts
+          productData
+        );
+
+        /*
+         * Get the gallery images for the
+         * featured products.
+         */
+
+        const productIds =
+          productData.map(
+            (product) =>
+              product.id
+          );
+
+        const {
+          data: imageData,
+          error: imageError,
+        } = await supabase
+          .from("product_images")
+          .select(
+            `
+              id,
+              product_id,
+              image_url,
+              sort_order
+            `
+          )
+          .in(
+            "product_id",
+            productIds
+          )
+          .order(
+            "sort_order",
+            {
+              ascending: true,
+            }
+          );
+
+        if (imageError) {
+          console.error(
+            "Error loading featured product images:",
+            imageError
+          );
+        }
+
+        setProductImages(
+          imageData || []
         );
 
         setLoadingProducts(false);
@@ -106,22 +156,27 @@ export default function Hero() {
   }, []);
 
   /*
-   * FIND FEATURED PRODUCTS
+   * GET PRIMARY IMAGE FOR A PRODUCT
+   *
+   * The first product_images record
+   * becomes the homepage image.
    */
 
-  const noctis =
-    products.find(
-      (product) =>
-        product.slug ===
-        "originis-noctis"
-    );
+  const getPrimaryImage = (
+    productId: string
+  ) => {
+    const image =
+      productImages.find(
+        (item) =>
+          item.product_id ===
+          productId
+      );
 
-  const alba =
-    products.find(
-      (product) =>
-        product.slug ===
-        "originis-alba"
+    return (
+      image?.image_url ||
+      "/hero-bg.jpg"
     );
+  };
 
   return (
     <>
@@ -231,102 +286,16 @@ export default function Hero() {
 
         <div className="grid grid-cols-2 gap-4 md:gap-8">
 
-          {/* ================================================== */}
-          {/* NOCTIS */}
-          {/* ================================================== */}
+          {loadingProducts ? (
 
-          <div className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-3 md:rounded-[32px] md:p-4">
+            /*
+             * LOADING STATE
+             */
 
-            <div className="relative h-[170px] overflow-hidden rounded-[20px] bg-black md:h-[420px] md:rounded-[24px]">
+            <>
+              <div className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-3 md:rounded-[32px] md:p-4">
 
-              {loadingProducts ? (
-
-                <div className="flex h-full items-center justify-center">
-
-                  <p className="text-[9px] uppercase tracking-[0.2em] text-neutral-700">
-                    Loading
-                  </p>
-
-                </div>
-
-              ) : noctis ? (
-
-                /*
-                 * Use normal <img> here.
-                 *
-                 * This allows both:
-                 *
-                 * 1. Old local paths
-                 * 2. Supabase Storage URLs
-                 *
-                 * to work without changing
-                 * next.config.ts.
-                 */
-
-                <img
-                  src={
-                    noctis.black_image ||
-                    noctis.brown_image ||
-                    "/hero-bg.jpg"
-                  }
-                  alt="Originis Noctis"
-                  className="h-full w-full bg-black object-contain"
-                />
-
-              ) : (
-
-                <div className="flex h-full items-center justify-center">
-
-                  <p className="text-[9px] uppercase tracking-[0.2em] text-neutral-700">
-                    Product unavailable
-                  </p>
-
-                </div>
-
-              )}
-
-            </div>
-
-            <div className="flex items-center justify-between px-1 pt-4 md:px-2 md:pt-5">
-
-              <div>
-
-                <h3 className="text-xs font-light md:text-2xl">
-                  Originis
-                </h3>
-
-                <p className="mt-1 text-[10px] text-neutral-400 md:text-sm">
-                  Noctis
-                </p>
-
-              </div>
-
-              {noctis && (
-
-                <Link
-                  href={`/shop/${noctis.id}`}
-                  className="rounded-full border border-neutral-700 px-3 py-1 text-[9px] transition hover:border-white md:px-4 md:py-1.5 md:text-sm"
-                >
-                  Buy Now
-                </Link>
-
-              )}
-
-            </div>
-
-          </div>
-
-          {/* ================================================== */}
-          {/* ALBA */}
-          {/* ================================================== */}
-
-          <div className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-3 md:rounded-[32px] md:p-4">
-
-            <div className="relative h-[170px] overflow-hidden rounded-[20px] bg-black md:h-[420px] md:rounded-[24px]">
-
-              {loadingProducts ? (
-
-                <div className="flex h-full items-center justify-center">
+                <div className="relative flex h-[170px] items-center justify-center overflow-hidden rounded-[20px] bg-black md:h-[420px] md:rounded-[24px]">
 
                   <p className="text-[9px] uppercase tracking-[0.2em] text-neutral-700">
                     Loading
@@ -334,70 +303,90 @@ export default function Hero() {
 
                 </div>
 
-              ) : alba ? (
+              </div>
 
-                /*
-                 * IMPORTANT:
-                 *
-                 * Alba's black_image is currently
-                 * a full Supabase Storage URL.
-                 *
-                 * We intentionally use normal <img>
-                 * instead of Next <Image> here.
-                 */
+              <div className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-3 md:rounded-[32px] md:p-4">
 
-                <img
-                  src={
-                    alba.black_image ||
-                    alba.brown_image ||
-                    "/hero-bg.jpg"
-                  }
-                  alt="Originis Alba"
-                  className="h-full w-full bg-black object-contain"
-                />
-
-              ) : (
-
-                <div className="flex h-full items-center justify-center">
+                <div className="relative flex h-[170px] items-center justify-center overflow-hidden rounded-[20px] bg-black md:h-[420px] md:rounded-[24px]">
 
                   <p className="text-[9px] uppercase tracking-[0.2em] text-neutral-700">
-                    Product unavailable
+                    Loading
                   </p>
 
                 </div>
 
-              )}
-
-            </div>
-
-            <div className="flex items-center justify-between px-1 pt-4 md:px-2 md:pt-5">
-
-              <div>
-
-                <h3 className="text-xs font-light md:text-2xl">
-                  Originis
-                </h3>
-
-                <p className="mt-1 text-[10px] text-neutral-400 md:text-sm">
-                  Alba
-                </p>
-
               </div>
+            </>
 
-              {alba && (
+          ) : products.length === 0 ? (
 
-                <Link
-                  href={`/shop/${alba.id}`}
-                  className="rounded-full border border-neutral-700 px-3 py-1 text-[9px] transition hover:border-white md:px-4 md:py-1.5 md:text-sm"
+            /*
+             * NO FEATURED PRODUCTS
+             *
+             * Nothing is rendered here.
+             */
+
+            null
+
+          ) : (
+
+            /*
+             * FEATURED PRODUCTS
+             */
+
+            products.map(
+              (product) => (
+
+                <div
+                  key={product.id}
+                  className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-3 md:rounded-[32px] md:p-4"
                 >
-                  Buy Now
-                </Link>
 
-              )}
+                  {/* PRODUCT IMAGE */}
 
-            </div>
+                  <div className="relative h-[170px] overflow-hidden rounded-[20px] bg-black md:h-[420px] md:rounded-[24px]">
 
-          </div>
+                    <img
+                      src={getPrimaryImage(
+                        product.id
+                      )}
+                      alt={product.name}
+                      className="h-full w-full bg-black object-contain"
+                    />
+
+                  </div>
+
+                  {/* PRODUCT INFO */}
+
+                  <div className="flex items-center justify-between px-1 pt-4 md:px-2 md:pt-5">
+
+                    <div className="min-w-0 pr-2">
+
+                      <h3 className="truncate text-xs font-light md:text-2xl">
+                        {product.name}
+                      </h3>
+
+                      <p className="mt-1 text-[10px] text-neutral-400 md:text-sm">
+                        Featured Collection
+                      </p>
+
+                    </div>
+
+                    <Link
+                      href={`/shop/${product.id}`}
+                      className="shrink-0 rounded-full border border-neutral-700 px-3 py-1 text-[9px] transition hover:border-white md:px-4 md:py-1.5 md:text-sm"
+                    >
+                      Buy Now
+                    </Link>
+
+                  </div>
+
+                </div>
+
+              )
+            )
+
+          )}
 
         </div>
 

@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Star,
+} from "lucide-react";
 
 import { supabase } from "@/lib/supabase";
 
@@ -16,6 +21,7 @@ type Product = {
   stock: number;
   black_image: string | null;
   brown_image: string | null;
+  featured: boolean;
   case_diameter: string | null;
   case_height: string | null;
   lug_to_lug: string | null;
@@ -27,6 +33,13 @@ type Product = {
   strap_material: string | null;
   created_at: string;
   updated_at: string;
+};
+
+type ProductImage = {
+  id: string;
+  product_id: string;
+  image_url: string;
+  sort_order: number;
 };
 
 /*
@@ -45,7 +58,9 @@ type Product = {
 const getStoragePath = (
   publicUrl: string | null
 ) => {
-  if (!publicUrl) return null;
+  if (!publicUrl) {
+    return null;
+  }
 
   const marker =
     "/storage/v1/object/public/product-images/";
@@ -71,26 +86,48 @@ const getStoragePath = (
 
 /*
  * DELETE PRODUCT IMAGES FROM STORAGE
+ *
+ * This now checks the new product_images
+ * gallery as well as the old legacy fields.
  */
 
 const deleteProductImages = async (
-  product: Product
+  product: Product,
+  galleryImages: ProductImage[]
 ) => {
-  const paths = [
-    getStoragePath(product.black_image),
-    getStoragePath(product.brown_image),
+  const galleryPaths =
+    galleryImages
+      .map((image) =>
+        getStoragePath(
+          image.image_url
+        )
+      )
+      .filter(
+        (path): path is string =>
+          Boolean(path)
+      );
+
+  const legacyPaths = [
+    getStoragePath(
+      product.black_image
+    ),
+    getStoragePath(
+      product.brown_image
+    ),
   ].filter(
     (path): path is string =>
       Boolean(path)
   );
 
   /*
-   * Remove duplicate paths if the same
-   * image happens to be used twice.
+   * Combine all paths and remove duplicates.
    */
 
   const uniquePaths = [
-    ...new Set(paths),
+    ...new Set([
+      ...galleryPaths,
+      ...legacyPaths,
+    ]),
   ];
 
   if (uniquePaths.length === 0) {
@@ -126,10 +163,16 @@ export default function ProductsAdminPage() {
   const [products, setProducts] =
     useState<Product[]>([]);
 
+  const [productImages, setProductImages] =
+    useState<ProductImage[]>([]);
+
   const [loading, setLoading] =
     useState(true);
 
   const [deletingId, setDeletingId] =
+    useState<string | null>(null);
+
+  const [featuredId, setFeaturedId] =
     useState<string | null>(null);
 
   const [error, setError] =
@@ -144,9 +187,15 @@ export default function ProductsAdminPage() {
 
   useEffect(() => {
     const fetchProducts = async () => {
+      setError("");
+
+      /*
+       * Load products.
+       */
+
       const {
-        data,
-        error,
+        data: productData,
+        error: productError,
       } = await supabase
         .from("products")
         .select("*")
@@ -154,10 +203,10 @@ export default function ProductsAdminPage() {
           ascending: false,
         });
 
-      if (error) {
+      if (productError) {
         console.error(
           "Error loading products:",
-          error
+          productError
         );
 
         setError(
@@ -169,13 +218,227 @@ export default function ProductsAdminPage() {
         return;
       }
 
-      setProducts(data || []);
+      /*
+       * Load the product gallery.
+       */
+
+      const {
+        data: imageData,
+        error: imageError,
+      } = await supabase
+        .from("product_images")
+        .select(
+          "id, product_id, image_url, sort_order"
+        )
+        .order("sort_order", {
+          ascending: true,
+        });
+
+      if (imageError) {
+        console.error(
+          "Error loading product images:",
+          imageError
+        );
+
+        /*
+         * We don't completely fail the page
+         * because existing products may still
+         * have legacy images.
+         */
+      }
+
+      setProducts(
+        productData || []
+      );
+
+      setProductImages(
+        imageData || []
+      );
 
       setLoading(false);
     };
 
     fetchProducts();
   }, []);
+
+  /*
+   * GET PRIMARY PRODUCT IMAGE
+   *
+   * New products use product_images.
+   *
+   * Existing products can still fall back
+   * to black_image.
+   */
+
+  const getPrimaryImage = (
+    product: Product
+  ) => {
+    const galleryImage =
+      productImages.find(
+        (image) =>
+          image.product_id ===
+          product.id
+      );
+
+    if (galleryImage) {
+      return galleryImage.image_url;
+    }
+
+    return (
+      product.black_image ||
+      product.brown_image ||
+      null
+    );
+  };
+
+  /*
+   * COUNT FEATURED PRODUCTS
+   */
+
+  const featuredCount =
+    products.filter(
+      (product) =>
+        product.featured
+    ).length;
+
+  /*
+   * TOGGLE FEATURED PRODUCT
+   */
+
+  const handleFeaturedToggle =
+    async (
+      product: Product
+    ) => {
+      setError("");
+      setSuccess("");
+
+      /*
+       * If the product is currently
+       * featured, allow it to be removed
+       * from Featured at any time.
+       */
+
+      if (product.featured) {
+        setFeaturedId(
+          product.id
+        );
+
+        const {
+          error: updateError,
+        } = await supabase
+          .from("products")
+          .update({
+            featured: false,
+          })
+          .eq(
+            "id",
+            product.id
+          );
+
+        if (updateError) {
+          console.error(
+            "Remove featured product error:",
+            updateError
+          );
+
+          setError(
+            "Unable to remove this product from Featured."
+          );
+
+          setFeaturedId(null);
+
+          return;
+        }
+
+        setProducts(
+          (previous) =>
+            previous.map(
+              (item) =>
+                item.id ===
+                product.id
+                  ? {
+                      ...item,
+                      featured: false,
+                    }
+                  : item
+            )
+        );
+
+        setSuccess(
+          `"${product.name}" was removed from Featured.`
+        );
+
+        setFeaturedId(null);
+
+        return;
+      }
+
+      /*
+       * HARD LIMIT:
+       *
+       * Never allow more than 2 featured
+       * products.
+       */
+
+      if (featuredCount >= 2) {
+        setError(
+          "You can only have 2 featured products at a time. Remove one of the current featured products first."
+        );
+
+        return;
+      }
+
+      setFeaturedId(
+        product.id
+      );
+
+      const {
+        error: updateError,
+      } = await supabase
+        .from("products")
+        .update({
+          featured: true,
+        })
+        .eq(
+          "id",
+          product.id
+        );
+
+      if (updateError) {
+        console.error(
+          "Feature product error:",
+          updateError
+        );
+
+        setError(
+          "Unable to feature this product."
+        );
+
+        setFeaturedId(null);
+
+        return;
+      }
+
+      setProducts(
+        (previous) =>
+          previous.map(
+            (item) =>
+              item.id ===
+              product.id
+                ? {
+                    ...item,
+                    featured: true,
+                  }
+                : item
+          )
+      );
+
+      setSuccess(
+        `"${product.name}" is now featured.`
+      );
+
+      setFeaturedId(null);
+    };
 
   /*
    * DELETE PRODUCT
@@ -189,25 +452,40 @@ export default function ProductsAdminPage() {
 
     const confirmed =
       window.confirm(
-        `Are you sure you want to permanently delete "${product.name}"?\n\nThis will also remove its product images from storage.`
+        `Are you sure you want to permanently delete "${product.name}"?\n\nThis will also remove all of its product images from storage.`
       );
 
     if (!confirmed) {
       return;
     }
 
-    setDeletingId(product.id);
+    setDeletingId(
+      product.id
+    );
+
+    /*
+     * Find all gallery images belonging
+     * to this product.
+     */
+
+    const galleryImages =
+      productImages.filter(
+        (image) =>
+          image.product_id ===
+          product.id
+      );
 
     /*
      * STEP 1
      *
-     * Remove product images from
+     * Remove all product images from
      * Supabase Storage.
      */
 
     const storageResult =
       await deleteProductImages(
-        product
+        product,
+        galleryImages
       );
 
     if (!storageResult.success) {
@@ -224,6 +502,10 @@ export default function ProductsAdminPage() {
      * STEP 2
      *
      * Delete product from database.
+     *
+     * product_images should cascade because
+     * product_id references products with
+     * ON DELETE CASCADE.
      */
 
     const {
@@ -231,7 +513,10 @@ export default function ProductsAdminPage() {
     } = await supabase
       .from("products")
       .delete()
-      .eq("id", product.id);
+      .eq(
+        "id",
+        product.id
+      );
 
     if (deleteError) {
       console.error(
@@ -254,11 +539,22 @@ export default function ProductsAdminPage() {
      * Remove product from UI.
      */
 
-    setProducts((prev) =>
-      prev.filter(
-        (item) =>
-          item.id !== product.id
-      )
+    setProducts(
+      (previous) =>
+        previous.filter(
+          (item) =>
+            item.id !==
+            product.id
+        )
+    );
+
+    setProductImages(
+      (previous) =>
+        previous.filter(
+          (image) =>
+            image.product_id !==
+            product.id
+        )
     );
 
     setSuccess(
@@ -330,6 +626,47 @@ export default function ProductsAdminPage() {
 
       </div>
 
+      {/* FEATURED STATUS */}
+
+      <div className="mb-8 rounded-[24px] border border-neutral-800 bg-neutral-950 p-5">
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+
+          <div className="flex items-center gap-3">
+
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-800">
+              <Star
+                size={15}
+                className={
+                  featuredCount > 0
+                    ? "fill-white text-white"
+                    : "text-neutral-600"
+                }
+              />
+            </div>
+
+            <div>
+
+              <p className="text-xs uppercase tracking-[0.2em] text-neutral-500">
+                Featured Products
+              </p>
+
+              <p className="mt-1 text-sm text-neutral-300">
+                {featuredCount} of 2 featured
+              </p>
+
+            </div>
+
+          </div>
+
+          <p className="text-xs text-neutral-600">
+            You can feature a maximum of 2 products.
+          </p>
+
+        </div>
+
+      </div>
+
       {/* SUCCESS */}
 
       {success && (
@@ -375,141 +712,208 @@ export default function ProductsAdminPage() {
         <div className="space-y-5">
 
           {products.map(
-            (product) => (
-              <article
-                key={product.id}
-                className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-5 md:p-7"
-              >
+            (product) => {
 
-                <div className="flex flex-col gap-6 md:flex-row md:items-center">
+              const primaryImage =
+                getPrimaryImage(
+                  product
+                );
 
-                  {/* IMAGE */}
+              return (
+                <article
+                  key={product.id}
+                  className="rounded-[28px] border border-neutral-800 bg-neutral-950 p-5 md:p-7"
+                >
 
-                  <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-[20px] border border-neutral-800 bg-black">
+                  <div className="flex flex-col gap-6 md:flex-row md:items-center">
 
-                    {product.black_image ? (
+                    {/* IMAGE */}
 
-                      <img
-                        src={
-                          product.black_image
-                        }
-                        alt={
-                          product.name
-                        }
-                        className="h-full w-full object-contain"
-                      />
+                    <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-[20px] border border-neutral-800 bg-black">
 
-                    ) : (
+                      {primaryImage ? (
 
-                      <span className="text-xs text-neutral-700">
-                        No image
-                      </span>
+                        <img
+                          src={
+                            primaryImage
+                          }
+                          alt={
+                            product.name
+                          }
+                          className="h-full w-full object-contain"
+                        />
 
-                    )}
+                      ) : (
 
-                  </div>
+                        <span className="text-xs text-neutral-700">
+                          No image
+                        </span>
 
-                  {/* INFO */}
+                      )}
 
-                  <div className="min-w-0 flex-1">
+                    </div>
 
-                    <h2 className="text-xl font-light">
-                      {product.name}
-                    </h2>
+                    {/* INFO */}
 
-                    <p className="mt-2 text-sm text-neutral-500">
-                      {product.short_description}
-                    </p>
+                    <div className="min-w-0 flex-1">
 
-                    <div className="mt-4 flex flex-wrap gap-6">
+                      <div className="flex flex-wrap items-center gap-3">
 
-                      <div>
+                        <h2 className="text-xl font-light">
+                          {product.name}
+                        </h2>
 
-                        <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
-                          Price
-                        </p>
+                        {product.featured && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[10px] uppercase tracking-[0.15em] text-white">
+                            <Star
+                              size={11}
+                              className="fill-white"
+                            />
 
-                        <p className="mt-1 text-sm">
-                          ₦
-                          {Number(
-                            product.price
-                          ).toLocaleString()}
-                        </p>
-
-                      </div>
-
-                      <div>
-
-                        <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
-                          Stock
-                        </p>
-
-                        <p className="mt-1 text-sm">
-                          {product.stock}
-                        </p>
+                            Featured
+                          </span>
+                        )}
 
                       </div>
 
-                      <div>
+                      <p className="mt-2 text-sm text-neutral-500">
+                        {product.short_description}
+                      </p>
 
-                        <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
-                          Slug
-                        </p>
+                      <div className="mt-4 flex flex-wrap gap-6">
 
-                        <p className="mt-1 text-sm text-neutral-500">
-                          {product.slug}
-                        </p>
+                        <div>
+
+                          <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
+                            Price
+                          </p>
+
+                          <p className="mt-1 text-sm">
+                            ₦
+                            {Number(
+                              product.price
+                            ).toLocaleString()}
+                          </p>
+
+                        </div>
+
+                        <div>
+
+                          <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
+                            Stock
+                          </p>
+
+                          <p className="mt-1 text-sm">
+                            {product.stock}
+                          </p>
+
+                        </div>
+
+                        <div>
+
+                          <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-600">
+                            Slug
+                          </p>
+
+                          <p className="mt-1 text-sm text-neutral-500">
+                            {product.slug}
+                          </p>
+
+                        </div>
 
                       </div>
 
                     </div>
 
-                  </div>
+                    {/* ACTIONS */}
 
-                  {/* ACTIONS */}
+                    <div className="flex shrink-0 flex-wrap gap-3">
 
-                  <div className="flex shrink-0 gap-3">
+                      {/* FEATURED */}
 
-                    <Link
-                      href={`/admin/products/${product.id}/edit`}
-                      className="flex items-center gap-2 rounded-full border border-neutral-800 px-5 py-3 text-xs uppercase tracking-[0.15em] transition hover:border-white"
-                    >
-                      <Pencil size={14} />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleFeaturedToggle(
+                            product
+                          )
+                        }
+                        disabled={
+                          featuredId ===
+                          product.id
+                        }
+                        className={`flex items-center gap-2 rounded-full border px-5 py-3 text-xs uppercase tracking-[0.15em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          product.featured
+                            ? "border-white bg-white text-black hover:bg-neutral-200"
+                            : "border-neutral-800 text-neutral-500 hover:border-white hover:text-white"
+                        }`}
+                      >
 
-                      Edit
-                    </Link>
+                        <Star
+                          size={14}
+                          className={
+                            product.featured
+                              ? "fill-current"
+                              : ""
+                          }
+                        />
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleDelete(
-                          product
-                        )
-                      }
-                      disabled={
-                        deletingId ===
+                        {featuredId ===
                         product.id
-                      }
-                      className="flex items-center gap-2 rounded-full border border-neutral-800 px-5 py-3 text-xs uppercase tracking-[0.15em] text-neutral-500 transition hover:border-red-500 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
+                          ? "Saving..."
+                          : product.featured
+                            ? "Featured"
+                            : "Feature"}
 
-                      <Trash2
-                        size={14}
-                      />
+                      </button>
 
-                      {deletingId ===
-                      product.id
-                        ? "Deleting..."
-                        : "Delete"}
+                      {/* EDIT */}
 
-                    </button>
+                      <Link
+                        href={`/admin/products/${product.id}/edit`}
+                        className="flex items-center gap-2 rounded-full border border-neutral-800 px-5 py-3 text-xs uppercase tracking-[0.15em] transition hover:border-white"
+                      >
+                        <Pencil
+                          size={14}
+                        />
+
+                        Edit
+                      </Link>
+
+                      {/* DELETE */}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDelete(
+                            product
+                          )
+                        }
+                        disabled={
+                          deletingId ===
+                          product.id
+                        }
+                        className="flex items-center gap-2 rounded-full border border-neutral-800 px-5 py-3 text-xs uppercase tracking-[0.15em] text-neutral-500 transition hover:border-red-500 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+
+                        <Trash2
+                          size={14}
+                        />
+
+                        {deletingId ===
+                        product.id
+                          ? "Deleting..."
+                          : "Delete"}
+
+                      </button>
+
+                    </div>
 
                   </div>
 
-                </div>
-
-              </article>
-            )
+                </article>
+              );
+            }
           )}
 
         </div>
