@@ -457,41 +457,45 @@ export default function CheckoutPage() {
           phone,
 
           metadata: {
-            custom_fields: [
-              {
-                display_name:
-                  "Address",
+  tharu_checkout: {
+    email,
+    firstName,
+    lastName,
+    phone,
+    address,
+    city: "",
+    country,
+    state,
 
-                variable_name:
-                  "address",
+    cart: cart.map((item) => ({
+      id: item.id,
+      name: item.name,
+      price: item.price,
+      quantity: item.quantity,
+      image: item.image || null,
+    })),
+  },
 
-                value:
-                  address,
-              },
+  custom_fields: [
+    {
+      display_name: "Address",
+      variable_name: "address",
+      value: address,
+    },
 
-              {
-                display_name:
-                  "State",
+    {
+      display_name: "State",
+      variable_name: "state",
+      value: state,
+    },
 
-                variable_name:
-                  "state",
-
-                value:
-                  state,
-              },
-
-              {
-                display_name:
-                  "Delivery Fee",
-
-                variable_name:
-                  "delivery_fee",
-
-                value:
-                  deliveryFee.toString(),
-              },
-            ],
-          },
+    {
+      display_name: "Delivery Fee",
+      variable_name: "delivery_fee",
+      value: deliveryFee.toString(),
+    },
+  ],
+},
 
           async onSuccess(
             transaction: any
@@ -501,19 +505,30 @@ export default function CheckoutPage() {
                * SEND ORDER TO SERVER
                */
 
-              const response =
-                await fetch(
-                  "/api/checkout",
-                  {
-                    method: "POST",
+              const controller =
+  new AbortController();
 
-                    headers: {
-                      "Content-Type":
-                        "application/json",
-                    },
+const timeout =
+  setTimeout(() => {
+    controller.abort();
+  }, 30000);
 
-                    body:
-                      JSON.stringify({
+const response =
+  await fetch(
+    "/api/checkout",
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type":
+          "application/json",
+      },
+
+      signal:
+        controller.signal,
+
+      body:
+        JSON.stringify({
                         email,
                         firstName,
                         lastName,
@@ -541,6 +556,7 @@ export default function CheckoutPage() {
                       }),
                   }
                 );
+                clearTimeout(timeout);
 
               const result =
                 await response.json();
