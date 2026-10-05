@@ -1,82 +1,38 @@
 import { NextResponse } from "next/server";
-
 import { Resend } from "resend";
-
-import {
-  createClient,
-} from "@supabase/supabase-js";
-
-/*
- * RESEND
- */
+import { createClient } from "@supabase/supabase-js";
 
 const resend = new Resend(
   process.env.RESEND_API_KEY
 );
 
-/*
- * SUPABASE SERVICE CLIENT
- *
- * This route runs on the server.
- *
- * IMPORTANT:
- *
- * SUPABASE_SERVICE_ROLE_KEY must NEVER
- * be exposed to the browser.
- */
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
 
-const supabase =
-  createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+type CartItem = {
+  id: string;
+  name?: string;
+  quantity: number;
+  image?: string | null;
+};
 
-/*
- * EXTRACT REAL PRODUCT UUID
- *
- * Cart IDs can look like:
- *
- * productUUID
- * productUUID-black
- * productUUID-brown
- *
- * order_items.product_id must receive
- * only the real product UUID.
- */
-
-const getProductId = (
-  id: unknown
-) => {
-  if (
-    typeof id !== "string"
-  ) {
+const getProductId = (id: unknown) => {
+  if (typeof id !== "string") {
     return null;
   }
 
-  const match =
-    id.match(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
-    );
+  const match = id.match(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+  );
 
-  return match
-    ? match[0]
-    : null;
+  return match ? match[0] : null;
 };
 
-/*
- * POST
- */
-
-export async function POST(
-  request: Request
-) {
+export async function POST(request: Request) {
   try {
-    /*
-     * READ REQUEST BODY
-     */
-
-    const body =
-      await request.json();
+    const body = await request.json();
 
     const {
       email,
@@ -102,7 +58,6 @@ export async function POST(
       !phone ||
       !address ||
       !state ||
-      !cart ||
       !Array.isArray(cart) ||
       cart.length === 0 ||
       !reference
@@ -119,33 +74,19 @@ export async function POST(
     }
 
     /*
-     * LOAD CURRENT STORE SETTINGS
-     *
-     * The browser does NOT decide:
-     *
-     * - delivery fee
-     * - whether orders are open
-     * - currency
-     *
-     * Those values come directly
-     * from Supabase.
+     * LOAD STORE SETTINGS
      */
 
     const {
       data: storeSettings,
       error: settingsError,
-    } =
-      await supabase
-        .from("store_settings")
-        .select(
-          "delivery_fee, accepting_orders, currency"
-        )
-        .limit(1)
-        .maybeSingle();
-
-    /*
-     * SETTINGS DATABASE ERROR
-     */
+    } = await supabase
+      .from("store_settings")
+      .select(
+        "delivery_fee, accepting_orders, currency"
+      )
+      .limit(1)
+      .maybeSingle();
 
     if (settingsError) {
       console.error(
@@ -164,10 +105,6 @@ export async function POST(
       );
     }
 
-    /*
-     * SETTINGS RECORD DOES NOT EXIST
-     */
-
     if (!storeSettings) {
       return NextResponse.json(
         {
@@ -181,19 +118,11 @@ export async function POST(
     }
 
     /*
-     * CHECK WHETHER STORE ACCEPTS ORDERS
-     *
-     * This is the server-side protection.
-     *
-     * Even if somebody tries to bypass
-     * the checkout button in the browser,
-     * the API will not create an order
-     * while the store is paused.
+     * CHECK WHETHER ORDERS ARE OPEN
      */
 
     if (
-      storeSettings.accepting_orders !==
-      true
+      storeSettings.accepting_orders !== true
     ) {
       return NextResponse.json(
         {
@@ -207,11 +136,7 @@ export async function POST(
     }
 
     /*
-     * DEFAULT DELIVERY FEE
-     *
-     * This is used only when the selected
-     * state does not have an active
-     * state-specific delivery fee.
+     * DELIVERY FEE
      */
 
     const defaultDeliveryFee =
@@ -219,49 +144,25 @@ export async function POST(
         storeSettings.delivery_fee
       ) || 0;
 
-    /*
-     * FIND STATE-SPECIFIC DELIVERY FEE
-     *
-     * The state comes from the checkout
-     * form.
-     *
-     * IMPORTANT:
-     *
-     * We query the database directly on
-     * the server instead of trusting any
-     * delivery fee sent by the browser.
-     */
-
     const normalizedState =
-      String(state)
-        .trim();
+      String(state).trim();
 
     const {
-  data: stateDeliveryFee,
-  error: stateDeliveryFeeError,
-} =
-  await supabase
-    .from("delivery_fees")
-    .select(
-      "state, fee, active"
-    )
-    .ilike(
-      "state",
-      normalizedState
-    )
-    .eq(
-      "active",
-      true
-    )
-    .maybeSingle();
+      data: stateDeliveryFee,
+      error: stateDeliveryFeeError,
+    } = await supabase
+      .from("delivery_fees")
+      .select(
+        "state, fee, active"
+      )
+      .ilike(
+        "state",
+        normalizedState
+      )
+      .eq("active", true)
+      .maybeSingle();
 
-    /*
-     * DELIVERY FEE DATABASE ERROR
-     */
-
-    if (
-      stateDeliveryFeeError
-    ) {
+    if (stateDeliveryFeeError) {
       console.error(
         "State delivery fee error:",
         stateDeliveryFeeError
@@ -278,42 +179,20 @@ export async function POST(
       );
     }
 
-    /*
-     * SERVER-AUTHORITATIVE DELIVERY FEE
-     *
-     * State-specific fee takes priority.
-     *
-     * Otherwise use the default fee.
-     */
-
     const deliveryFee =
       stateDeliveryFee &&
       stateDeliveryFee.active
-        ? Number(
-            stateDeliveryFee.fee
-          )
+        ? Number(stateDeliveryFee.fee)
         : defaultDeliveryFee;
 
-    /*
-     * VALIDATE DELIVERY FEE
-     */
-
     if (
-      !Number.isFinite(
-        deliveryFee
-      ) ||
+      !Number.isFinite(deliveryFee) ||
       deliveryFee < 0
     ) {
       console.error(
         "Invalid delivery fee:",
         {
-          state:
-            normalizedState,
-
-          stateDeliveryFee,
-
-          defaultDeliveryFee,
-
+          normalizedState,
           deliveryFee,
         }
       );
@@ -330,8 +209,231 @@ export async function POST(
     }
 
     /*
+     * EXTRACT REAL PRODUCT UUIDS
+     */
+
+    const cartItems =
+      cart as CartItem[];
+
+    const productIds =
+      cartItems.map((item) =>
+        getProductId(item.id)
+      );
+
+    if (
+      productIds.some(
+        (id) => !id
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "One or more products in your cart are invalid.",
+        },
+        {
+          status: 400,
+        }
+      );
+    }
+
+    const validProductIds =
+      productIds as string[];
+
+    /*
+     * LOAD REAL PRODUCT DATA
+     *
+     * IMPORTANT:
+     *
+     * Prices are taken directly from
+     * Supabase.
+     *
+     * The browser price is NOT trusted.
+     */
+
+    const {
+      data: products,
+      error: productsError,
+    } = await supabase
+      .from("products")
+      .select(
+        "id, name, price"
+      )
+      .in(
+        "id",
+        validProductIds
+      );
+
+    if (productsError) {
+      console.error(
+        "Products lookup error:",
+        productsError
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "Unable to verify products.",
+        },
+        {
+          status: 500,
+        }
+      );
+    }
+
+    if (
+      !products ||
+      products.length !==
+        validProductIds.length
+    ) {
+      console.error(
+        "Product mismatch:",
+        {
+          requested:
+            validProductIds,
+
+          found:
+            products?.map(
+              (product) =>
+                product.id
+            ),
+        }
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "One or more products could not be found.",
+        },
+        {
+          status: 400,
+        }
+      );
+    }
+
+    /*
+     * PRODUCT LOOKUP
+     */
+
+    const productMap =
+      new Map(
+        products.map(
+          (product) => [
+            product.id,
+            product,
+          ]
+        )
+      );
+
+    /*
+     * PREPARE ORDER ITEMS
+     *
+     * Price comes from Supabase.
+     *
+     * Name/image come from the cart
+     * so selected variants remain visible
+     * in the order.
+     */
+
+    const preparedItems =
+      cartItems.map((item) => {
+        const productId =
+          getProductId(item.id)!;
+
+        const product =
+          productMap.get(
+            productId
+          );
+
+        if (!product) {
+          throw new Error(
+            `Product not found: ${productId}`
+          );
+        }
+
+        const quantity =
+          Number(item.quantity);
+
+        if (
+          !Number.isInteger(quantity) ||
+          quantity < 1
+        ) {
+          throw new Error(
+            `Invalid quantity for product: ${productId}`
+          );
+        }
+
+        const unitPrice =
+          Number(product.price);
+
+        if (
+          !Number.isFinite(unitPrice) ||
+          unitPrice < 0
+        ) {
+          throw new Error(
+            `Invalid product price: ${productId}`
+          );
+        }
+
+        return {
+          productId,
+
+          productName:
+            item.name ||
+            product.name,
+
+          quantity,
+
+          unitPrice,
+
+          totalPrice:
+            unitPrice * quantity,
+
+          imageUrl:
+            item.image || null,
+        };
+      });
+
+    /*
+     * SERVER-CALCULATED SUBTOTAL
+     */
+
+    const calculatedSubtotal =
+      preparedItems.reduce(
+        (sum, item) =>
+          sum + item.totalPrice,
+        0
+      );
+
+    /*
+     * SERVER-CALCULATED TOTAL
+     */
+
+    const expectedTotal =
+      calculatedSubtotal +
+      deliveryFee;
+
+    /*
      * VERIFY PAYMENT WITH PAYSTACK
      */
+
+    const secretKey =
+      process.env.PAYSTACK_SECRET_KEY;
+
+    if (!secretKey) {
+      console.error(
+        "PAYSTACK_SECRET_KEY is not configured."
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "Payment configuration is missing.",
+        },
+        {
+          status: 500,
+        }
+      );
+    }
 
     const paystackResponse =
       await fetch(
@@ -343,7 +445,7 @@ export async function POST(
 
           headers: {
             Authorization:
-              `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+              `Bearer ${secretKey}`,
 
             "Content-Type":
               "application/json",
@@ -355,10 +457,6 @@ export async function POST(
 
     const paystackData =
       await paystackResponse.json();
-
-    /*
-     * PAYMENT VERIFICATION FAILED
-     */
 
     if (
       !paystackResponse.ok ||
@@ -382,17 +480,49 @@ export async function POST(
       );
     }
 
+    const verifiedTransaction =
+      paystackData.data;
+
     /*
-     * VERIFY PAYMENT EMAIL
+     * VERIFY REFERENCE
+     */
+
+    if (
+      verifiedTransaction.reference !==
+      reference
+    ) {
+      console.error(
+        "Paystack reference mismatch:",
+        {
+          reference,
+          verifiedReference:
+            verifiedTransaction.reference,
+        }
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "Payment reference could not be verified.",
+        },
+        {
+          status: 400,
+        }
+      );
+    }
+
+    /*
+     * VERIFY CUSTOMER EMAIL
      */
 
     const paystackEmail =
-      paystackData.data
+      verifiedTransaction
         ?.customer?.email;
 
     if (
       paystackEmail &&
       paystackEmail
+        .trim()
         .toLowerCase() !==
         String(email)
           .trim()
@@ -421,32 +551,21 @@ export async function POST(
 
     /*
      * PREVENT DUPLICATE ORDERS
-     *
-     * If the same Paystack reference
-     * has already been processed,
-     * return the existing order instead
-     * of creating another one.
      */
 
     const {
       data: existingOrder,
-      error:
-        existingOrderError,
-    } =
-      await supabase
-        .from("orders")
-        .select(
-          "id, order_number, total"
-        )
-        .eq(
-          "payment_reference",
-          reference
-        )
-        .maybeSingle();
-
-    /*
-     * DUPLICATE CHECK FAILED
-     */
+      error: existingOrderError,
+    } = await supabase
+      .from("orders")
+      .select(
+        "id, order_number, total"
+      )
+      .eq(
+        "payment_reference",
+        reference
+      )
+      .maybeSingle();
 
     if (existingOrderError) {
       console.error(
@@ -464,10 +583,6 @@ export async function POST(
         }
       );
     }
-
-    /*
-     * ORDER ALREADY EXISTS
-     */
 
     if (existingOrder) {
       return NextResponse.json({
@@ -487,163 +602,13 @@ export async function POST(
     }
 
     /*
-     * PREPARE CART ITEMS
-     */
-
-    const preparedItems =
-      cart.map(
-        (item: any) => {
-
-          /*
-           * EXTRACT REAL PRODUCT UUID
-           */
-
-          const productId =
-            getProductId(
-              item.id
-            );
-
-          if (!productId) {
-            throw new Error(
-              `Invalid product ID: ${item.id}`
-            );
-          }
-
-          /*
-           * CONVERT PRICE TO NUMBER
-           */
-
-          const numericPrice =
-            Number(
-              String(
-                item.price
-              ).replace(
-                /[₦,]/g,
-                ""
-              )
-            );
-
-          /*
-           * CONVERT QUANTITY TO NUMBER
-           */
-
-          const quantity =
-            Number(
-              item.quantity
-            ) || 1;
-
-          /*
-           * VALIDATE PRICE
-           */
-
-          if (
-            !Number.isFinite(
-              numericPrice
-            ) ||
-            numericPrice < 0
-          ) {
-            throw new Error(
-              `Invalid product price: ${item.price}`
-            );
-          }
-
-          /*
-           * VALIDATE QUANTITY
-           */
-
-          if (
-            !Number.isInteger(
-              quantity
-            ) ||
-            quantity < 1
-          ) {
-            throw new Error(
-              `Invalid quantity for product: ${item.name}`
-            );
-          }
-
-          /*
-           * PREPARED ITEM
-           */
-
-          return {
-            productId,
-
-            productName:
-              item.name,
-
-            quantity,
-
-            unitPrice:
-              numericPrice,
-
-            totalPrice:
-              numericPrice *
-              quantity,
-
-            imageUrl:
-              item.image ||
-              null,
-          };
-        }
-      );
-
-    /*
-     * SERVER CALCULATES SUBTOTAL
-     *
-     * We deliberately do not use
-     * subtotal from the browser.
-     */
-
-    const calculatedSubtotal =
-      preparedItems.reduce(
-        (
-          sum,
-          item
-        ) =>
-          sum +
-          item.totalPrice,
-        0
-      );
-
-    /*
-     * SERVER CALCULATES TOTAL
-     *
-     * This uses:
-     *
-     * calculatedSubtotal
-     * +
-     * state-specific delivery fee
-     *
-     * or the default delivery fee
-     * if no active state fee exists.
-     */
-
-    const expectedTotal =
-      calculatedSubtotal +
-      deliveryFee;
-
-    /*
      * PAYSTACK VERIFIED AMOUNT
-     *
-     * Paystack returns the amount
-     * in kobo.
-     *
-     * Example:
-     *
-     * ₦187,000
-     * =
-     * 18,700,000 kobo
      */
 
     const verifiedAmount =
       Number(
-        paystackData.data.amount
+        verifiedTransaction.amount
       ) / 100;
-
-    /*
-     * VALIDATE CALCULATED AMOUNTS
-     */
 
     if (
       !Number.isFinite(
@@ -651,9 +616,6 @@ export async function POST(
       ) ||
       !Number.isFinite(
         calculatedSubtotal
-      ) ||
-      !Number.isFinite(
-        deliveryFee
       ) ||
       !Number.isFinite(
         expectedTotal
@@ -671,11 +633,7 @@ export async function POST(
     }
 
     /*
-     * VERIFY PAYSTACK AMOUNT
-     *
-     * Compare Paystack's verified
-     * payment against the amount
-     * calculated by our server.
+     * VERIFY PAYMENT AMOUNT
      */
 
     if (
@@ -689,20 +647,13 @@ export async function POST(
       console.error(
         "Payment amount mismatch:",
         {
+          reference,
           verifiedAmount,
-
           expectedTotal,
-
           calculatedSubtotal,
-
           deliveryFee,
-
           state:
             normalizedState,
-
-          stateDeliveryFee,
-
-          reference,
         }
       );
 
@@ -763,8 +714,7 @@ export async function POST(
 
           city:
             city
-              ? String(city)
-                  .trim()
+              ? String(city).trim()
               : null,
 
           state:
@@ -772,13 +722,8 @@ export async function POST(
 
           country:
             country
-              ? String(country)
-                  .trim()
+              ? String(country).trim()
               : "Nigeria",
-
-          /*
-           * SERVER-CALCULATED VALUES
-           */
 
           subtotal:
             calculatedSubtotal,
@@ -789,23 +734,11 @@ export async function POST(
           total:
             verifiedAmount,
 
-          /*
-           * PAYMENT STATUS
-           */
-
           payment_status:
             "paid",
 
-          /*
-           * INITIAL ORDER STATUS
-           */
-
           order_status:
             "pending",
-
-          /*
-           * PAYSTACK REFERENCE
-           */
 
           payment_reference:
             reference,
@@ -814,10 +747,52 @@ export async function POST(
         .single();
 
     /*
-     * ORDER CREATION FAILED
+     * HANDLE DUPLICATE RACE
+     *
+     * The unique index on
+     * payment_reference protects
+     * against the webhook and browser
+     * callback arriving at nearly the
+     * same time.
      */
 
     if (orderError) {
+      if (
+        orderError.code ===
+        "23505"
+      ) {
+        const {
+          data: duplicateOrder,
+        } =
+          await supabase
+            .from("orders")
+            .select(
+              "id, order_number, total"
+            )
+            .eq(
+              "payment_reference",
+              reference
+            )
+            .maybeSingle();
+
+        if (duplicateOrder) {
+          return NextResponse.json({
+            success: true,
+
+            orderId:
+              duplicateOrder.id,
+
+            orderNumber:
+              duplicateOrder.order_number,
+
+            total:
+              duplicateOrder.total,
+
+            alreadyExists: true,
+          });
+        }
+      }
+
       console.error(
         "Create order error:",
         orderError
@@ -873,19 +848,11 @@ export async function POST(
           orderItems
         );
 
-    /*
-     * ORDER ITEMS FAILED
-     */
-
     if (itemsError) {
       console.error(
         "Create order items error:",
         itemsError
       );
-
-      /*
-       * Remove the incomplete order.
-       */
 
       await supabase
         .from("orders")
@@ -908,139 +875,140 @@ export async function POST(
 
     /*
      * SEND ADMIN EMAIL
-     */
-
-    const emailResult =
-      await resend.emails.send({
-        from:
-          "THARU <onboarding@resend.dev>",
-
-        to:
-          "tharuwatch@gmail.com",
-
-        subject:
-          `New THARU Order — ${orderNumber}`,
-
-        html: `
-          <h2>New THARU Order</h2>
-
-          <p>
-            <strong>Order:</strong>
-            ${orderNumber}
-          </p>
-
-          <p>
-            <strong>Name:</strong>
-            ${firstName} ${lastName}
-          </p>
-
-          <p>
-            <strong>Email:</strong>
-            ${email}
-          </p>
-
-          <p>
-            <strong>Phone:</strong>
-            ${phone}
-          </p>
-
-          <p>
-            <strong>Address:</strong>
-            ${address}
-          </p>
-
-          <p>
-            <strong>City:</strong>
-            ${city || "N/A"}
-          </p>
-
-          <p>
-            <strong>State:</strong>
-            ${normalizedState}
-          </p>
-
-          <p>
-            <strong>Country:</strong>
-            ${
-              country ||
-              "Nigeria"
-            }
-          </p>
-
-          <hr />
-
-          <h3>Items</h3>
-
-          ${preparedItems
-            .map(
-              (item) => `
-                <p>
-                  <strong>
-                    ${item.productName}
-                  </strong>
-                  —
-                  Qty:
-                  ${item.quantity}
-                  —
-                  ₦${item.unitPrice.toLocaleString(
-                    "en-NG"
-                  )}
-                </p>
-              `
-            )
-            .join("")}
-
-          <hr />
-
-          <p>
-            <strong>Subtotal:</strong>
-            ₦${calculatedSubtotal.toLocaleString(
-              "en-NG"
-            )}
-          </p>
-
-          <p>
-            <strong>Delivery:</strong>
-            ₦${deliveryFee.toLocaleString(
-              "en-NG"
-            )}
-          </p>
-
-          <p>
-            <strong>Delivery State:</strong>
-            ${normalizedState}
-          </p>
-
-          <h2>
-            Total:
-            ₦${verifiedAmount.toLocaleString(
-              "en-NG"
-            )}
-          </h2>
-
-          <p>
-            <strong>
-              Payment Reference:
-            </strong>
-            ${reference}
-          </p>
-        `,
-      });
-
-    /*
-     * DO NOT DELETE THE ORDER
-     * IF EMAIL FAILS.
      *
-     * Payment has already been verified
-     * and the order has been saved.
+     * Email failure does NOT remove
+     * the order.
      */
 
-    if (
-      emailResult.error
-    ) {
+    try {
+      const emailResult =
+        await resend.emails.send({
+          from:
+            "THARU <onboarding@resend.dev>",
+
+          to:
+            "tharuwatch@gmail.com",
+
+          subject:
+            `New THARU Order — ${orderNumber}`,
+
+          html: `
+            <h2>New THARU Order</h2>
+
+            <p>
+              <strong>Order:</strong>
+              ${orderNumber}
+            </p>
+
+            <p>
+              <strong>Name:</strong>
+              ${firstName}
+              ${lastName}
+            </p>
+
+            <p>
+              <strong>Email:</strong>
+              ${email}
+            </p>
+
+            <p>
+              <strong>Phone:</strong>
+              ${phone}
+            </p>
+
+            <p>
+              <strong>Address:</strong>
+              ${address}
+            </p>
+
+            <p>
+              <strong>City:</strong>
+              ${city || "N/A"}
+            </p>
+
+            <p>
+              <strong>State:</strong>
+              ${normalizedState}
+            </p>
+
+            <p>
+              <strong>Country:</strong>
+              ${
+                country ||
+                "Nigeria"
+              }
+            </p>
+
+            <hr />
+
+            <h3>Items</h3>
+
+            ${preparedItems
+              .map(
+                (item) => `
+                  <p>
+                    <strong>
+                      ${item.productName}
+                    </strong>
+                    —
+                    Qty:
+                    ${item.quantity}
+                    —
+                    ₦${item.unitPrice.toLocaleString(
+                      "en-NG"
+                    )}
+                  </p>
+                `
+              )
+              .join("")}
+
+            <hr />
+
+            <p>
+              <strong>Subtotal:</strong>
+              ₦${calculatedSubtotal.toLocaleString(
+                "en-NG"
+              )}
+            </p>
+
+            <p>
+              <strong>Delivery:</strong>
+              ₦${deliveryFee.toLocaleString(
+                "en-NG"
+              )}
+            </p>
+
+            <p>
+              <strong>Delivery State:</strong>
+              ${normalizedState}
+            </p>
+
+            <h2>
+              Total:
+              ₦${verifiedAmount.toLocaleString(
+                "en-NG"
+              )}
+            </h2>
+
+            <p>
+              <strong>
+                Payment Reference:
+              </strong>
+              ${reference}
+            </p>
+          `,
+        });
+
+      if (emailResult.error) {
+        console.error(
+          "Order email error:",
+          emailResult.error
+        );
+      }
+    } catch (emailError) {
       console.error(
-        "Order email error:",
-        emailResult.error
+        "Order email exception:",
+        emailError
       );
     }
 
@@ -1060,11 +1028,7 @@ export async function POST(
       total:
         verifiedAmount,
     });
-
-  } catch (
-    error
-  ) {
-
+  } catch (error) {
     console.error(
       "Checkout API error:",
       error
