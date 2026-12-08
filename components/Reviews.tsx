@@ -573,9 +573,6 @@ export default function Reviews() {
 
       <div className="mx-auto mb-12 max-w-7xl px-6 md:px-10">
 
-        <p className="mb-5 text-sm uppercase tracking-[0.4em] text-neutral-500">
-          Customer Experiences
-        </p>
 
         <div className="flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
 
@@ -585,9 +582,7 @@ export default function Reviews() {
 
               {reviews.length > 0 ? (
                 <>
-                  Worn. Experienced.
-                  <br />
-                  Remembered.
+                  Reviews
                 </>
               ) : (
                 <>

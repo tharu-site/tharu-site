@@ -1,13 +1,20 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
-
 import Link from "next/link";
+import { Playfair_Display } from "next/font/google";
 
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
 import { supabase } from "@/lib/supabase";
+
+const playfair = Playfair_Display({
+  subsets: ["latin"],
+  weight: "400",
+  display: "swap",
+});
 
 type Product = {
   id: string;
@@ -17,17 +24,8 @@ type Product = {
   description: string | null;
   price: number;
   stock: number;
-
-  /*
-   * MANUAL SOLD OUT STATUS
-   */
+  display_order: number | null;
   is_sold_out: boolean;
-
-  /*
-   * LEGACY IMAGE FIELDS
-   *
-   * Kept as a fallback for existing products.
-   */
   black_image: string | null;
   brown_image: string | null;
 };
@@ -45,11 +43,8 @@ export default function ShopPage() {
   const [productImages, setProductImages] =
     useState<ProductImage[]>([]);
 
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const fetchProducts = async () => {
@@ -58,15 +53,14 @@ export default function ShopPage() {
 
       /*
        * LOAD PRODUCTS
+       *
+       * Products are displayed according to
+       * the order selected by the admin.
        */
 
-      const {
-        data,
-        error,
-      } = await supabase
+      const { data, error } = await supabase
         .from("products")
-        .select(
-          `
+        .select(`
           id,
           name,
           slug,
@@ -74,12 +68,19 @@ export default function ShopPage() {
           description,
           price,
           stock,
+          display_order,
           is_sold_out,
           black_image,
           brown_image
-          `
-        )
+        `)
+        .order("display_order", {
+          ascending: true,
+          nullsFirst: false,
+        })
         .order("created_at", {
+          ascending: true,
+        })
+        .order("id", {
           ascending: true,
         });
 
@@ -89,20 +90,13 @@ export default function ShopPage() {
           error
         );
 
-        setError(
-          "Unable to load products."
-        );
-
+        setError("Unable to load products.");
         setLoading(false);
-
         return;
       }
 
       /*
        * LOAD PRODUCT GALLERY
-       *
-       * We load all gallery images at once,
-       * then match them to their products below.
        */
 
       const {
@@ -110,9 +104,7 @@ export default function ShopPage() {
         error: galleryError,
       } = await supabase
         .from("product_images")
-        .select(
-          "product_id, image_url, sort_order"
-        )
+        .select("product_id, image_url, sort_order")
         .order("sort_order", {
           ascending: true,
         });
@@ -123,13 +115,6 @@ export default function ShopPage() {
           galleryError
         );
 
-        /*
-         * Gallery failure should NOT break
-         * the entire shop.
-         *
-         * We simply fall back to the
-         * existing product image fields.
-         */
         setProductImages([]);
       } else {
         setProductImages(
@@ -149,31 +134,20 @@ export default function ShopPage() {
   }, []);
 
   /*
-   * GET SHOP IMAGE
+   * GET PRODUCT IMAGE
    *
-   * New products:
-   *   → first product_images record
-   *
-   * Existing products:
-   *   → black_image
-   *   → brown_image
+   * Use the first gallery image.
+   * Fall back to legacy images if necessary.
    */
 
-  const getProductImage = (
-    product: Product
-  ) => {
-    const galleryImage =
-      productImages
-        .filter(
-          (image) =>
-            image.product_id ===
-            product.id
-        )
-        .sort(
-          (a, b) =>
-            a.sort_order -
-            b.sort_order
-        )[0];
+  const getProductImage = (product: Product) => {
+    const galleryImage = productImages
+      .filter(
+        (image) => image.product_id === product.id
+      )
+      .sort(
+        (a, b) => a.sort_order - b.sort_order
+      )[0];
 
     return (
       galleryImage?.image_url ||
@@ -188,9 +162,25 @@ export default function ShopPage() {
 
       <Navbar />
 
-      <section className="px-6 pb-24 pt-28 md:px-10 md:pt-32">
+      <section className="px-4 pb-24 pt-28 md:px-10 md:pt-32">
 
         <div className="mx-auto max-w-7xl">
+
+          {/* SHOP HEADING */}
+
+          <div
+            className={`${playfair.className} mb-10 text-center md:mb-16`}
+          >
+
+            <h1 className="text-4xl font-normal tracking-[0.2em] text-white md:text-6xl">
+              SHOP
+            </h1>
+
+            <p className="mt-3 text-base font-normal tracking-wide text-neutral-400 md:mt-4 md:text-lg">
+              Explore the Tharu collection
+            </p>
+
+          </div>
 
           {/* LOADING */}
 
@@ -240,135 +230,122 @@ export default function ShopPage() {
             !error &&
             products.length > 0 && (
               <div
-                className={`mx-auto grid gap-8 ${
+                className={`mx-auto grid gap-x-3 gap-y-8 md:gap-8 ${
                   products.length === 1
                     ? "max-w-xl grid-cols-1"
                     : products.length === 2
-                    ? "max-w-5xl grid-cols-1 md:grid-cols-2"
-                    : "max-w-7xl grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                    ? "max-w-5xl grid-cols-2"
+                    : "max-w-7xl grid-cols-2 lg:grid-cols-3"
                 }`}
               >
 
-                {products.map(
-                  (product) => {
+                {products.map((product) => {
 
-                    /*
-                     * FIRST GALLERY IMAGE
-                     * becomes the shop card image.
-                     */
-                    const image =
-                      getProductImage(
-                        product
-                      );
+                  const image = getProductImage(product);
 
-                    /*
-                     * PRODUCT IS SOLD OUT IF:
-                     *
-                     * 1. Admin manually marked it sold out
-                     * OR
-                     * 2. Stock is zero
-                     */
+                  /*
+                   * SOLD OUT STATUS
+                   */
 
-                    const outOfStock =
-                      product.is_sold_out ||
-                      product.stock <= 0;
+                  const outOfStock =
+                    product.is_sold_out ||
+                    product.stock <= 0;
 
-                    return (
-                      <Link
-                        key={product.id}
-                        href={`/shop/${product.id}`}
-                        className="group"
-                      >
+                  return (
+                    <Link
+                      key={product.id}
+                      href={`/shop/${product.id}`}
+                      className="group min-w-0"
+                    >
 
-                        {/* IMAGE */}
+                      {/* IMAGE */}
 
-                        <div className="relative overflow-hidden rounded-[30px] border border-neutral-800 bg-black">
+                      <div className="relative overflow-hidden rounded-[16px] border border-neutral-800 bg-black md:rounded-[30px]">
 
-                          <div className="relative aspect-[4/3] overflow-hidden rounded-[24px]">
+                        <div className="relative aspect-[4/3] overflow-hidden rounded-[12px] md:rounded-[24px]">
 
-                            {image ? (
+                          {image ? (
 
-                              <img
-                                src={image}
-                                alt={product.name}
-                                className={`h-full w-full object-cover transition duration-700 group-hover:scale-[1.03] ${
-                                  outOfStock
-                                    ? "opacity-60"
-                                    : ""
-                                }`}
-                              />
+                            <img
+                              src={image}
+                              alt={product.name}
+                              className={`h-full w-full object-cover transition duration-700 group-hover:scale-[1.03] ${
+                                outOfStock
+                                  ? "opacity-60"
+                                  : ""
+                              }`}
+                            />
 
-                            ) : (
+                          ) : (
 
-                              <div className="flex h-full items-center justify-center">
+                            <div className="flex h-full items-center justify-center">
 
-                                <p className="text-xs uppercase tracking-[0.2em] text-neutral-700">
-                                  No image
-                                </p>
-
-                              </div>
-
-                            )}
-
-                            {/* SOLD OUT BADGE */}
-
-                            {outOfStock && (
-                              <div className="absolute left-5 top-5 rounded-full border border-neutral-700 bg-black/80 px-4 py-2 text-[10px] uppercase tracking-[0.2em] text-neutral-300 backdrop-blur">
-                                Sold Out
-                              </div>
-                            )}
-
-                          </div>
-
-                        </div>
-
-                        {/* INFORMATION */}
-
-                        <div className="mt-6">
-
-                          <div className="flex items-start justify-between gap-5">
-
-                            <div>
-
-                              <h2 className="text-xl font-light">
-                                {product.name}
-                              </h2>
-
-                              <p className="mt-2 max-w-sm text-sm leading-relaxed text-neutral-500">
-                                {
-                                  product.short_description
-                                }
+                              <p className="text-[10px] uppercase tracking-[0.2em] text-neutral-700 md:text-xs">
+                                No image
                               </p>
 
                             </div>
 
-                            <p className="shrink-0 text-sm text-white">
-                              ₦
-                              {Number(
-                                product.price
-                              ).toLocaleString()}
+                          )}
+
+                          {/* SOLD OUT BADGE */}
+
+                          {outOfStock && (
+                            <div className="absolute left-2 top-2 rounded-full border border-neutral-700 bg-black/80 px-2 py-1 text-[8px] uppercase tracking-wider text-neutral-300 backdrop-blur md:left-5 md:top-5 md:px-4 md:py-2 md:text-[10px] md:tracking-[0.2em]">
+                              Sold Out
+                            </div>
+                          )}
+
+                        </div>
+
+                      </div>
+
+                      {/* INFORMATION */}
+
+                      <div className="mt-3 md:mt-6">
+
+                        <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-5">
+
+                          <div className="min-w-0">
+
+                            <h2 className="break-words text-sm font-light sm:text-base md:text-xl">
+                              {product.name}
+                            </h2>
+
+                            <p className="mt-1 line-clamp-2 max-w-sm text-[11px] leading-relaxed text-neutral-500 md:mt-2 md:line-clamp-none md:text-sm">
+                              {product.short_description}
                             </p>
 
                           </div>
 
-                          <div className="mt-5 flex items-center justify-between border-t border-neutral-900 pt-4">
-
-                            <span className="text-[10px] uppercase tracking-[0.25em] text-neutral-600">
-                              View Product
-                            </span>
-
-                            <span className="text-neutral-600 transition group-hover:translate-x-1 group-hover:text-white">
-                              →
-                            </span>
-
-                          </div>
+                          <p className="shrink-0 text-xs text-white md:text-sm">
+                            ₦
+                            {Number(
+                              product.price
+                            ).toLocaleString()}
+                          </p>
 
                         </div>
 
-                      </Link>
-                    );
-                  }
-                )}
+                        {/* VIEW PRODUCT */}
+
+                        <div className="mt-3 flex items-center justify-between gap-1 border-t border-neutral-900 pt-3 md:mt-5 md:pt-4">
+
+                          <span className="text-[8px] uppercase tracking-[0.15em] text-neutral-600 md:text-[10px] md:tracking-[0.25em]">
+                            View Product
+                          </span>
+
+                          <span className="text-sm text-neutral-600 transition group-hover:translate-x-1 group-hover:text-white md:text-base">
+                            →
+                          </span>
+
+                        </div>
+
+                      </div>
+
+                    </Link>
+                  );
+                })}
 
               </div>
             )}
